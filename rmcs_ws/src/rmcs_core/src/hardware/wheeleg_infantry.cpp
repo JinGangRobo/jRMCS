@@ -18,12 +18,14 @@
 #include <rmcs_description/tf_description.hpp>
 #include <rmcs_executor/component.hpp>
 #include <rmcs_msgs/serial_interface.hpp>
+#include <rmcs_msgs/switch.hpp>
 #include <rmcs_utility/ring_buffer.hpp>
 #include <std_msgs/msg/int32.hpp>
 
 #include "filter/low_pass_filter.hpp"
 #include "hardware/device/bmi088_ekf.hpp"
 #include "hardware/device/board_clock_lifter.hpp"
+#include "hardware/device/buff_cap.hpp"
 #include "hardware/device/can_packet.hpp"
 #include "hardware/device/dji_motor.hpp"
 #include "hardware/device/dm_motor.hpp"
@@ -31,6 +33,7 @@
 
 #include "hardware/device/dr16.hpp"
 #include "hardware/device/j_supercap.hpp"
+#include "hardware/device/power_meter.hpp"
 #include "hardware/device/remote_control.hpp"
 
 namespace rmcs_core::hardware {
@@ -131,10 +134,10 @@ private:
                         wheeleg_infantry.get_parameter("pitch_motor_zero_point").as_int())));
 
             gimbal_left_friction_.configure(
-                device::DjiMotor::Config{device::DjiMotor::Type::kM3508, 1}.set_reduction_ratio(
+                device::DjiMotor::Config{device::DjiMotor::Type::kM3508, 2}.set_reduction_ratio(
                     1.));
             gimbal_right_friction_.configure(
-                device::DjiMotor::Config{device::DjiMotor::Type::kM3508, 2}
+                device::DjiMotor::Config{device::DjiMotor::Type::kM3508, 1}
                     .set_reduction_ratio(1.)
                     .set_reversed());
 
@@ -314,7 +317,13 @@ private:
                           static_cast<int>(
                               wheeleg_infantry.get_parameter("right_back_hip_motors_zero_point")
                                   .as_int())))
-            , supercap_(wheeleg_infantry, 28.5) {
+            , supercap_(wheeleg_infantry, 28.5)
+            , power_meter_(wheeleg_infantry, "/power_meter")
+            , buff_cap_(wheeleg_infantry, wheeleg_infantry_command) {
+
+            wheeleg_infantry_command.register_input("/remote/online", remote_online_, false);
+            wheeleg_infantry_command.register_input("/remote/switch/left", switch_left_);
+            wheeleg_infantry_command.register_input("/remote/switch/right", switch_right_);
 
             gimbal_yaw_motor_.configure(
                 device::DmMotor::Config{device::DmMotor::Type::kJ4310}.set_encoder_zero_point(
@@ -341,7 +350,12 @@ private:
                 "/chassis/yaw/velocity_imu", chassis_yaw_velocity_imu_, 0);
             wheeleg_infantry.register_output("/debug/yaw/raw_angle", debug_yaw_raw_angle_);
 
-            board_ = std::make_unique<librmcs::board::CBoard>(*this, board_serial);
+            auto options = librmcs::board::AdvancedOptions{};
+            options.dangerously_skip_version_checks = true;
+            board_ = std::make_unique<librmcs::board::CBoard>(*this, board_serial, options);
+
+            // 功率计接在下板 kUart2, 波特率 921600.
+            board_->start_transmit().uart_config(Spec::kUarts.kUart2, {.baudrate = 921600});
         }
 
         ~BottomBoard() final = default;
@@ -372,12 +386,14 @@ private:
                 motor.update_status();
 
             supercap_.update_status();
+            power_meter_.update_status();
+            buff_cap_.update_status();
         }
 
         void command_update(bool even) {
             auto wheels_packet = device::CanPacket8{
-                chassis_wheel_motors_[0].generate_command(),
-                chassis_wheel_motors_[1].generate_command(), device::CanPacket8::PaddingQuarter{},
+                chassis_wheel_motors_[1].generate_command(),
+                chassis_wheel_motors_[0].generate_command(), device::CanPacket8::PaddingQuarter{},
                 device::CanPacket8::PaddingQuarter{}};
             // auto yaw_feeder_packet = device::CanPacket8{
             //     device::CanPacket8::PaddingQuarter{}, gimbal_yaw_motor_.generate_command(),
@@ -406,6 +422,15 @@ private:
                     Spec::kCans.kCan1,
                     {.can_id = 0x05,
                      .can_data = gimbal_yaw_motor_.generate_torque_command().as_bytes()});
+            }
+            const bool double_down = *switch_left_ == rmcs_msgs::Switch::DOWN
+                                  && *switch_right_ == rmcs_msgs::Switch::DOWN;
+            if (*remote_online_ && !double_down
+                && (buff_cap_tx_counter_++ % kBuffCapTxDivider == 0)) {
+                builder.can_transmit(
+                    Spec::kCans.kCan2,
+                    {.can_id = device::BuffCap::kCommandId,
+                     .can_data = buff_cap_.generate_command(kBuffCapBatteryPower).as_bytes()});
             }
             builder.can_transmit(
                 Spec::kCans.kCan2, {.can_id = 0x200, .can_data = wheels_packet.as_bytes()});
@@ -437,14 +462,16 @@ private:
                 }
             }
             if (can == Spec::kCans.kCan2) {
-                if (can_id == 0x201) {
+                if (can_id == 0x202) {
                     chassis_wheel_motors_[0].store_status(data.can_data);
-                } else if (can_id == 0x202) {
+                } else if (can_id == 0x201) {
                     chassis_wheel_motors_[1].store_status(data.can_data);
                 } else if (can_id == 0x141) {
                     gimbal_bullet_feeder_.store_status(data.can_data);
                 } else if (can_id == 0x20c) {
                     supercap_.store_status(data.can_data);
+                } else if (can_id == device::BuffCap::kStatusId) {
+                    buff_cap_.store_status(data.can_data);
                 }
             }
         }
@@ -455,6 +482,8 @@ private:
                 referee_ring_buffer_receive_.emplace_back_n(
                     [&uart_data](std::byte* storage) noexcept { *storage = *uart_data++; },
                     data.uart_data.size());
+            } else if (uart == Spec::kUarts.kUart2) {
+                power_meter_.store_status(data.uart_data.data(), data.uart_data.size());
             }
         }
 
@@ -489,6 +518,16 @@ private:
         device::DmMotor right_front_hip_motors_;
         device::DmMotor right_back_hip_motors_;
         device::Jsupercap supercap_;
+        device::PowerMeter power_meter_;
+        device::BuffCap buff_cap_;
+        InputInterface<bool> remote_online_;
+        InputInterface<rmcs_msgs::Switch> switch_left_;
+        InputInterface<rmcs_msgs::Switch> switch_right_;
+
+        static constexpr double kBuffCapBatteryPower = 60.0; ///< W
+        // command_update 频率为 1 kHz, 分频后 BuffCap 指令为 100 Hz.
+        static constexpr std::uint32_t kBuffCapTxDivider = 10;
+        std::uint32_t buff_cap_tx_counter_ = 0;
 
         rmcs_utility::RingBuffer<std::byte> referee_ring_buffer_receive_{256};
         OutputInterface<rmcs_msgs::SerialInterface> referee_serial_;

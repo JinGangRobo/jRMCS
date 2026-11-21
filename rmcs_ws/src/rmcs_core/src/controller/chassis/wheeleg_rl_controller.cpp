@@ -31,6 +31,10 @@ namespace rmcs_core::controller::chassis {
 class WheelLegRlController
     : public rmcs_executor::Component
     , public rclcpp::Node {
+    static constexpr std::array<const char*, 6> kMotorNames{
+        "left_front_hip", "left_back_hip", "left_wheel",
+        "right_front_hip", "right_back_hip", "right_wheel"};
+
 public:
     WheelLegRlController()
         : Node(
@@ -42,6 +46,11 @@ public:
         map_eps_ = get_parameter_or<double>("map_eps", 1e-6);
         gas_spring_force_ = get_parameter_or<double>("gas_spring_force", 300.0 * 1.23);
         torque_map_ = get_parameter_or<std::string>("torque_map", "analytic");
+        // 调试开关: 忽略 ONNX 动作与虚拟关节 PD, 只输出气弹簧补偿(仍受 /wheel_leg/rl/enable 门控)。
+        // 用于吊起整车单独验证气弹簧力的大小与方向。
+        spring_only_ = get_parameter_or<bool>("spring_only", false);
+        // 任一电机 alive=false 时清零控制力矩，避免继续使用冻结的角度/速度。
+        require_motor_alive_ = get_parameter_or<bool>("require_motor_alive", true);
 
         action_scale_pos_ = get_parameter_or<double>("action_scale_pos", 0.5);
         action_scale_vel_ = get_parameter_or<double>("action_scale_vel", 10.0);
@@ -96,6 +105,8 @@ public:
             register_input(std::string{"/wheel_leg/rl/action/"} + kActionNames[i], action_[i], false);
         register_input("/wheel_leg/rl/valid", valid_, false);
         register_input("/wheel_leg/rl/healthy", healthy_, false);
+        // 由 wheel_leg_chassis_controller 给出(遥控器状态); 仅用于 spring_only 的门控。
+        register_input("/wheel_leg/rl/enable", rl_enable_, false);
         // 跳跃策略动作/有效性（由第二个 bridge 提供）
         for (std::size_t i = 0; i < 6; ++i)
             register_input(
@@ -106,18 +117,18 @@ public:
         register_input("/wheel_leg/jump/active", jump_active_, false);
         register_input("/wheel_leg/jump/phase", jump_phase_, false);
 
-        // 电机力矩输出: 注册顺序 [lf0, l20, lw, rf0, r20, rw]
-        constexpr std::array<const char*, 6> kMotorNames{
-            "left_front_hip", "left_back_hip", "left_wheel", "right_front_hip", "right_back_hip",
-            "right_wheel"};
-        for (std::size_t i = 0; i < 6; ++i)
+        // 电机 alive 输入 + 力矩输出: 注册顺序 [lf0, l20, lw, rf0, r20, rw]
+        for (std::size_t i = 0; i < 6; ++i) {
+            register_input(
+                std::string{"/chassis/"} + kMotorNames[i] + "/alive", motor_alive_[i], false);
             register_output(
                 std::string{"/chassis/"} + kMotorNames[i] + "/control_torque", motor_torque_[i],
                 0.0);
+        }
     }
 
     void update() override {
-        if (!state_ready() || !policy_active()) {
+        if (!control_active() || !state_ready()) {
             for (auto& torque : motor_torque_)
                 *torque = 0.0;
             return;
@@ -126,11 +137,28 @@ public:
     }
 
 private:
-    bool state_ready() const {
+    // spring_only: 不看 valid/healthy/动作, 但必须处于 kRl(遥控器双中)才出力, 避免上电即推腿。
+    bool control_active() const {
+        if (spring_only_)
+            return rl_enable_.ready() && *rl_enable_;
+        return policy_active();
+    }
+
+    bool state_ready() {
         for (std::size_t i = 0; i < 6; ++i)
             if (!joint_angle_[i].ready() || !joint_velocity_[i].ready()
                 || !std::isfinite(*joint_angle_[i]) || !std::isfinite(*joint_velocity_[i]))
                 return false;
+        if (require_motor_alive_) {
+            for (std::size_t i = 0; i < 6; ++i) {
+                if (!motor_alive_[i].ready() || !*motor_alive_[i]) {
+                    RCLCPP_WARN_THROTTLE(
+                        get_logger(), *get_clock(), 1000,
+                        "motor /chassis/%s alive is false; control disabled", kMotorNames[i]);
+                    return false;
+                }
+            }
+        }
         return l20_angle_.ready() && r20_angle_.ready() && std::isfinite(*l20_angle_)
             && std::isfinite(*r20_angle_);
     }
@@ -183,16 +211,19 @@ private:
             default_lh, default_lk, 0.0, default_rh, default_rk, 0.0};
 
         std::array<double, 6> pos_ref{}, vel_ref{}, tau_virtual{};
-        for (std::size_t i = 0; i < 6; ++i)
-            pos_ref[i] = action_value(i) * action_scale_pos_;
-        pos_ref[2] = 0.0;
-        pos_ref[5] = 0.0;
-        for (std::size_t i = 0; i < 6; ++i)
-            vel_ref[i] = action_value(i) * action_scale_vel_;
-        vel_ref[0] = vel_ref[1] = vel_ref[3] = vel_ref[4] = 0.0;
-        for (std::size_t i = 0; i < 6; ++i)
-            tau_virtual[i] =
-                p_gain[i] * (pos_ref[i] + default_pos[i] - q[i]) + d_gain[i] * (vel_ref[i] - qd[i]);
+        if (!spring_only_) {
+            for (std::size_t i = 0; i < 6; ++i)
+                pos_ref[i] = action_value(i) * action_scale_pos_;
+            pos_ref[2] = 0.0;
+            pos_ref[5] = 0.0;
+            for (std::size_t i = 0; i < 6; ++i)
+                vel_ref[i] = action_value(i) * action_scale_vel_;
+            vel_ref[0] = vel_ref[1] = vel_ref[3] = vel_ref[4] = 0.0;
+            for (std::size_t i = 0; i < 6; ++i)
+                tau_virtual[i] = p_gain[i] * (pos_ref[i] + default_pos[i] - q[i])
+                               + d_gain[i] * (vel_ref[i] - qd[i]);
+        }
+        // spring_only: tau_virtual 保持 0, 下面只剩气弹簧项, 轮子力矩也为 0。
 
         const double lf0 = q[0], rf0 = q[3];
         const double l20 = *l20_angle_, r20 = *r20_angle_;
@@ -226,22 +257,33 @@ private:
                 ? jump_f_scale_
                 : 1.0;
 
-        // force_map 域内气弹簧补偿 + 跳跃力缩放
+        // force_map 域内气弹簧补偿 + 跳跃力缩放。
+        // 接近奇异时 valid=false：跳过力域转换和气弹簧，保留上面的关节力矩，
+        // 避免逆矩阵放大导致高腿长时力矩顶满/NaN（与参考部署一致）。
         const auto ml = linkage::force_map(linkage_offset_ + l20, lf0, l1_, l2_);
-        double fl0 = ml.i00 * tau_lf20_act + ml.i01 * tau_lf0_act;
-        double fl1 = ml.i10 * tau_lf20_act + ml.i11 * tau_lf0_act;
-        fl0 -= gas_spring_force_ * ml.l0;
-        fl0 *= f_scale;
-        tau_lf20_act = ml.j00 * fl0 + ml.j01 * fl1;
-        tau_lf0_act = ml.j10 * fl0 + ml.j11 * fl1;
+        if (ml.valid) {
+            double fl0 = ml.i00 * tau_lf20_act + ml.i01 * tau_lf0_act;
+            double fl1 = ml.i10 * tau_lf20_act + ml.i11 * tau_lf0_act;
+            fl0 -= gas_spring_force_ * ml.l0;
+            fl0 *= f_scale;
+            tau_lf20_act = ml.j00 * fl0 + ml.j01 * fl1;
+            tau_lf0_act = ml.j10 * fl0 + ml.j11 * fl1;
+        }
 
         const auto mr = linkage::force_map(linkage_offset_ - r20, -rf0, l1_, l2_);
-        double fr0 = mr.i00 * tau_rf20_act + mr.i01 * tau_rf0_act;
-        double fr1 = mr.i10 * tau_rf20_act + mr.i11 * tau_rf0_act;
-        fr0 += gas_spring_force_ * mr.l0;
-        fr0 *= f_scale;
-        tau_rf20_act = mr.j00 * fr0 + mr.j01 * fr1;
-        tau_rf0_act = mr.j10 * fr0 + mr.j11 * fr1;
+        if (mr.valid) {
+            double fr0 = mr.i00 * tau_rf20_act + mr.i01 * tau_rf0_act;
+            double fr1 = mr.i10 * tau_rf20_act + mr.i11 * tau_rf0_act;
+            fr0 += gas_spring_force_ * mr.l0;
+            fr0 *= f_scale;
+            tau_rf20_act = mr.j00 * fr0 + mr.j01 * fr1;
+            tau_rf0_act = mr.j10 * fr0 + mr.j11 * fr1;
+        }
+        if (!ml.valid || !mr.valid)
+            RCLCPP_WARN_THROTTLE(
+                get_logger(), *get_clock(), 1000,
+                "linkage near singularity, force map skipped (left=%d right=%d)", ml.valid,
+                mr.valid);
 
         // 按电机注册顺序 [lf0, l20, lw, rf0, r20, rw] 对齐输出
         const std::array<double, 6> tau_motor{
@@ -261,6 +303,8 @@ private:
 
     double l1_ = 0.175, l2_ = 0.208, linkage_offset_ = 1.6614, map_eps_ = 1e-6;
     double gas_spring_force_ = 300.0 * 1.23;
+    bool spring_only_ = false;
+    bool require_motor_alive_ = true;
     std::string torque_map_ = "analytic";
     double action_scale_pos_ = 0.5, action_scale_vel_ = 10.0;
     double p_gain_ = 15.0, d_gain_ = 1.0, wheel_d_gain_ = 0.1;
@@ -277,9 +321,11 @@ private:
     bool swap_sides_ = false;
 
     std::array<InputInterface<double>, 6> joint_angle_, joint_velocity_, action_;
+    std::array<InputInterface<bool>, 6> motor_alive_;
     std::array<OutputInterface<double>, 6> motor_torque_;
     InputInterface<double> l20_angle_, r20_angle_;
     InputInterface<double> valid_, healthy_;
+    InputInterface<bool> rl_enable_;
     InputInterface<bool> jump_active_;
     InputInterface<double> jump_phase_;
     std::array<InputInterface<double>, 6> jump_action_;

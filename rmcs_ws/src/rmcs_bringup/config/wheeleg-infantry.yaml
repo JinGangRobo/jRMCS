@@ -10,11 +10,11 @@ rmcs_executor:
       - rmcs_core::referee::command::Interaction -> referee_interaction
       - rmcs_core::referee::command::interaction::Ui -> referee_ui
 
-      - rmcs_core::controller::gimbal::SimpleGimbalController -> gimbal_controller
-      - rmcs_core::controller::pid::ErrorPidController -> yaw_angle_pid_controller
-      - rmcs_core::controller::pid::PidController -> yaw_velocity_pid_controller
-      - rmcs_core::controller::pid::ErrorPidController -> pitch_angle_pid_controller
-      - rmcs_core::controller::pid::PidController -> pitch_velocity_pid_controller
+      # - rmcs_core::controller::gimbal::SimpleGimbalController -> gimbal_controller
+      # - rmcs_core::controller::pid::ErrorPidController -> yaw_angle_pid_controller
+      # - rmcs_core::controller::pid::PidController -> yaw_velocity_pid_controller
+      # - rmcs_core::controller::pid::ErrorPidController -> pitch_angle_pid_controller
+      # - rmcs_core::controller::pid::PidController -> pitch_velocity_pid_controller
 
       - rmcs_core::controller::shooting::FrictionWheelController -> friction_wheel_controller
       - rmcs_core::controller::shooting::HeatController -> heat_controller
@@ -27,27 +27,52 @@ rmcs_executor:
       # - rmcs_core::controller::chassis::JChassisPowerController -> chassis_power_controller
       # - rmcs_core::controller::chassis::JOmniWheelController -> omni_wheel_controller
 
-      - rmcs::AutoAimComponent -> auto_aim_component
+      # - rmcs::AutoAimComponent -> auto_aim_component
 
       # RL 轮腿链：遥控 -> 底盘控制器(命令/使能) -> 桥 -> 自定义控制器(力矩级 force_map) -> 4 髋 DM + 2 轮 M3508
-      - rmcs_core::controller::chassis::WheelLegChassisController -> wheel_leg_chassis_controller
-      - rmcs_core::controller::chassis::WheelLegRlImu -> wheel_leg_rl_imu
-      - rmcs_core::controller::chassis::WheelLegRlJointState -> wheel_leg_rl_joint_state
-      - rmcs_core::controller::chassis::WheelLegRlController -> wheel_leg_rl_controller
-      - rmcs_core::controller::chassis::WheelLegImuBroadcaster -> wheel_leg_imu_broadcaster
-      - rmcs_rl::RlBridge -> rl_bridge
-      - rmcs_rl::RlBridge -> jump_rl_bridge
-      - rmcs_rl::PolicyServerLauncher -> policy_server_launcher
+      # - rmcs_core::controller::chassis::WheelLegChassisController -> wheel_leg_chassis_controller
+      # - rmcs_core::controller::chassis::WheelLegRlImu -> wheel_leg_rl_imu
+      # - rmcs_core::controller::chassis::WheelLegRlJointState -> wheel_leg_rl_joint_state
+      # - rmcs_core::controller::chassis::WheelLegRlController -> wheel_leg_rl_controller
+      # - rmcs_core::controller::chassis::WheelLegImuBroadcaster -> wheel_leg_imu_broadcaster
+      # - rmcs_rl::RlBridge -> rl_bridge
+      # - rmcs_rl::RlBridge -> jump_rl_bridge
+      # - rmcs_rl::PolicyServerLauncher -> policy_server_launcher
 
-      - rmcs_core::controller::diagnosis::Diagnosis -> diagnosis
-      - rmcs_core::broadcaster::ValueBroadcaster -> value_broadcaster
+      # - rmcs_core::controller::diagnosis::Diagnosis -> diagnosis
+      # - rmcs_core::broadcaster::ValueBroadcaster -> value_broadcaster
 
 value_broadcaster:
   ros__parameters:
     forward_list:
       - /gimbal/pitch/raw_angle
       - /gimbal/pitch/angle
-      # - /gimbal/yaw/raw_angle
+      # 四个关节电机(DM J4310)原始编码器角度，用于零位标定
+      - /chassis/left_front_hip/raw_angle
+      - /chassis/left_back_hip/raw_angle
+      - /chassis/right_front_hip/raw_angle
+      - /chassis/right_back_hip/raw_angle
+      
+      - /chassis/left_front_hip/control_torque
+      - /chassis/left_back_hip/control_torque
+      - /chassis/right_front_hip/control_torque
+      - /chassis/right_back_hip/control_torque
+
+      - /chassis/left_front_hip/torque
+      - /chassis/left_back_hip/torque
+      - /chassis/right_front_hip/torque
+      - /chassis/right_back_hip/torque
+      # 六个关节角，供 wheel_leg_real2sim.py 做连杆解算/显示
+      - /chassis/left_front_hip/angle     # lf0
+      - /chassis/left_back_hip/angle      # l20
+      - /chassis/left_wheel/angle
+      - /chassis/right_front_hip/angle    # rf0
+      - /chassis/right_back_hip/angle     # r20
+      - /chassis/right_wheel/angle
+      # 虚拟小腿(knee)关节角：由 WheelLegRlJointState 从电机角/连杆解算
+      - /wheel_leg/left_knee_joint/angle
+      - /wheel_leg/right_knee_joint/angle
+      - /gimbal/yaw/raw_angle
       # - /gimbal/pitch/control_torque
       # - /gimbal/yaw/control_angle_error
       # - /gimbal/pitch/control_angle_error
@@ -59,23 +84,28 @@ value_broadcaster:
       # - /referee/shooter/initial_speed
       # - /referee/chassis/current_hp
       # - /remote/rotary_knob
-
+      - /chassis/buff_cap/remain_pct
+      - /chassis/buff_cap/vin
+      - /chassis/buff_cap/vcap
+      - /chassis/buff_cap/ccap
+      - /chassis/buff_cap/cin
+      - /chassis/buff_cap/online
 
       
 wheelleg_infantry_hardware:
   ros__parameters:
     board_serial_top_board: "D4-472C-34F2-DED6-8EBD-34D6-2DDE"
     board_serial_bottom_board: "D4-279C-71D4-6AE7-23BA-DF1E-FF68"
-    yaw_motor_zero_point: 43327
+    yaw_motor_zero_point: 35023
     pitch_motor_zero_point: 31582
 
 
-    left_front_hip_motors_zero_point: 28225
-    # left_back_hip_motors_zero_point: 29176
-    left_back_hip_motors_zero_point: 27323
-    right_front_hip_motors_zero_point: 34163
-    # right_back_hip_motors_zero_point: 30358
-    right_back_hip_motors_zero_point: 32211
+
+   #front offset518,back 676 l- r+
+    left_front_hip_motors_zero_point: 33821
+    left_back_hip_motors_zero_point: 30728
+    right_front_hip_motors_zero_point: 34595
+    right_back_hip_motors_zero_point: 30316
   
     imu_bias_x: 1
     imu_bias_y: 3
@@ -188,8 +218,8 @@ friction_wheel_controller:
 
 bullet_feeder_controller:
   ros__parameters:
-    bullets_per_feeder_turn: 9.0
-    shot_frequency: 16.0
+    bullets_per_feeder_turn: 10.0
+    shot_frequency: 10.0
     safe_shot_frequency: 4.0
     eject_frequency: 9.0
     eject_time: 0.15
@@ -199,7 +229,7 @@ bullet_feeder_controller:
 
 heat_controller:
   ros__parameters:
-    heat_per_shot: 10000
+    heat_per_shot: 1
     reserved_heat: 20000
 
 left_friction_velocity_pid_controller:
@@ -257,7 +287,11 @@ rl_bridge:
     enable_default: false
     invalid_value: "nan"
     reset_interface: "/chassis/reset_count"
-    expected_model_id: "0xe1af87c523ca739e"
+    expected_model_id: "0xf64e30b136e41c4a"   # 当前 plane.onnx（未盖章）；盖章后 model_id 会变，需要重新填
+    # plane 模型尚未盖章；修正 lin_vel=2.0 后 layout_hash=0x1cd5fd301003a840。
+    # 等盖章后再打开 verify_layout/verify_model_id。
+    verify_layout: false
+    verify_model_id: false
     joint_names: [left_hip_joint, left_knee_joint, right_hip_joint, right_knee_joint, left_wheel, right_wheel]
     joint_base_path: "/wheel_leg"
     joint_angle_suffix: "/angle"
@@ -274,7 +308,8 @@ rl_bridge:
     observation_terms:
       - index=0 path=/wheel_leg/rl/imu/angular_velocity take=vec3 scale=0.25
       - index=3 path=/wheel_leg/rl/imu/projected_gravity take=vec3
-      - index=6 path=/chassis/control_velocity take=x scale=3.0
+      # plane 训练 obs_scales.lin_vel=2.0（jump 才是 3.0）；这里不能沿用 jump 的 scale。
+      - index=6 path=/chassis/control_velocity take=x scale=2.0
       - index=7 path=/chassis/control_velocity take=z scale=0.25
       - index=8 path=/chassis/control_height scale=5.0
       - index=9 type=joint_pos joints=left_hip_joint,left_knee_joint,right_hip_joint,right_knee_joint relative=true
@@ -303,6 +338,9 @@ jump_rl_bridge:
     invalid_value: "nan"
     reset_interface: "/chassis/reset_count"
     expected_model_id: "0xbbd7b9a069148502"   # jump5800.onnx (盖章后 FNV1a64)；换模型要更新
+    # jump5800 已盖章，layout_hash 与部署配置一致；保持校验开启，避免换模型后静默不匹配。
+    verify_layout: true
+    verify_model_id: true
     joint_names: [left_hip_joint, left_knee_joint, right_hip_joint, right_knee_joint, left_wheel, right_wheel]
     joint_base_path: "/wheel_leg"
     joint_angle_suffix: "/angle"
@@ -321,7 +359,9 @@ jump_rl_bridge:
       - index=3 path=/wheel_leg/rl/imu/projected_gravity take=vec3
       - index=6 path=/chassis/control_velocity take=x scale=3.0
       - index=7 path=/chassis/control_velocity take=z scale=0.25
-      - index=8 path=/chassis/control_height scale=5.0
+      # 训练侧 height 命令范围 [0.12, 0.15]；sim2sim 也会 clamp。
+      # clip 在 scale 之后执行，所以等价于原始高度 [0.6/5, 0.75/5] = [0.12, 0.15]。
+      - index=8 path=/chassis/control_height scale=5.0 clip=0.6:0.75
       - index=9 type=joint_pos joints=left_hip_joint,left_knee_joint,right_hip_joint,right_knee_joint relative=true
       - index=13 type=joint_vel joints=left_hip_joint,left_knee_joint,left_wheel,right_hip_joint,right_knee_joint,right_wheel scale=0.05
       - index=19 type=last_action
@@ -339,13 +379,22 @@ wheel_leg_rl_controller:
     l1: 0.210
     l2: 0.250
     linkage_offset: 1.6614
-    gas_spring_force: 100.0
+    # 气弹簧补偿: f0 -= gas_spring_force * l0
+    # 注意: 当前 sim2sim 参考用 300*1.23=369 N，这里实车标定为 550 N；
+    # 若跳跃/落地仍然异常，先用 spring_only 吊起来复核这个值。
+    gas_spring_force: 500.0
+    # 调试: true = 忽略 ONNX 动作/PD, 只输出气弹簧补偿(仍需遥控器双中, 即 kRl 状态)。
+    # 用于吊起整车验证气弹簧力的大小与方向; 测完改回 false。
+    spring_only: false
+    # 任一电机 /chassis/*/alive 掉线时清零全部力矩，避免用冻结角度继续控制。
+    require_motor_alive: true
     torque_map: "numeric"
     action_scale_pos: 0.5
     action_scale_vel: 10.0
-    p_gain: 15.0
+    # plane 训练 run Oct26_12-31-13_: Kp=20, Kd=1.0/1.0/0.2
+    p_gain: 20.0
     d_gain: 1.0
-    wheel_d_gain: 0.1
+    wheel_d_gain: 0.2
     default_left_hip: 0.35
     default_left_knee: 0.55
     default_right_hip: -0.35
@@ -353,7 +402,8 @@ wheel_leg_rl_controller:
     torque_limit: 40.0
     wheel_torque_limit: 5.0
     # ===== 跳跃策略参数（由 /wheel_leg/jump/active 切换）=====
-    # sim2sim jump preset: default=[0.35,0.55,0,-0.35,-0.55,0], Kp=6, Kd=0.5/0.5/0.2, taumax=30
+    # 训练 URDF effort=40 Nm；sim2sim 用 TAU_MAX=30 做保守验证。这里保持训练值 40。
+    # jump preset: default=[0.35,0.55,0,-0.35,-0.55,0], Kp=6, Kd=0.5/0.5/0.2
     jump_p_gain: 6.0
     jump_d_gain: 0.5
     jump_wheel_d_gain: 0.2
@@ -361,7 +411,7 @@ wheel_leg_rl_controller:
     jump_default_left_knee: 0.55
     jump_default_right_hip: -0.35
     jump_default_right_knee: -0.55
-    jump_torque_limit: 30.0
+    jump_torque_limit: 40.0
     # 跳跃相位 [start,end] 内对足端力乘 jump_f_scale（sim2sim 默认 1.0 = 不缩放）
     jump_f_scale: 1.0
     jump_f_scale_start: 0.1
@@ -402,13 +452,20 @@ wheel_leg_rl_joint_state:
 
 wheel_leg_chassis_controller:
   ros__parameters:
-    vx_max: 2.5
-    yaw_rate_max: 3.0
+    # plane 训练命令范围: lin_vel_x [-2.0, 2.0], ang_vel_yaw [-2.0, 2.0]。
+    # 之前 2.5/3.0 超出训练分布，高速/大转向会前倾发飘。
+    vx_max: 2.0
+    yaw_rate_max: 2.0
     deadzone: 0.08
-    # 高度命令范围/默认值必须与训练一致（sim2sim: HEIGHT_MIN/MAX=0.14/0.25, 初始 0.14）
-    command_height_min: 0.14
-    command_height_max: 0.25
-    default_command_height: 0.14
+    # plane 训练高度范围 [0.05, 0.30]；jump 训练高度范围只有 [0.12, 0.15]。
+    # jump 的默认站姿高度约 0.155，所以默认值取 0.15，让起跳尽量靠近训练分布。
+    # sim2sim 实际验证下限是 0.12；0.05 实车到不了/跟踪会反，先卡到 0.12。
+    command_height_min: 0.12
+    command_height_max: 0.30
+    default_command_height: 0.15
+    # 跳跃触发时如果高度不在此范围，打印警告（不阻止触发，便于现场排查）。
+    jump_height_warn_min: 0.12
+    jump_height_warn_max: 0.15
     height_range: 0.11
     height_step: 0.01
     # 带回中旋钮：满偏时的高度变化率 (m/s)；松开即停并保持高度
@@ -434,11 +491,13 @@ wheel_leg_chassis_controller:
     allow_reverse: true
     # 跳跃总时长(s)；触发=双中(kRl)后把左杆拨低。sim2sim: JUMP_POLICY_DURATION_S=0.55
     jump_duration: 0.55
+    # 跳跃前 BuffCap 电容电压下限(V)；低于此值不触发跳跃
+    jump_min_buff_cap_voltage: 16.0
 
 policy_server:
   ros__parameters:
     rl_base: "/wheel_leg/rl"
-    rl_model_path: "models/test25000v2.onnx"
+    rl_model_path: "models/plane.onnx"
     # 同一进程再载一个跳跃策略
     jump_rl_base: "/wheel_leg/rl/jump"
     jump_model_path: "models/jump5800.onnx"
@@ -446,6 +505,11 @@ policy_server:
     history_input_name: "obs_history"
     output_name: "actions"
     normalization_from_metadata: true
+    # 与训练/参考部署一致：动作与 last_action 都限制在 ±100，避免高腿长时
+    # 策略输出变大后通过 last_action 形成正反馈。
+    action_clip: 100.0
+    # 临时关闭：允许加载未盖章/签名不符的 ONNX；验证完后改回 true 或删除
+    verify_layout: false
     publish_status: true
 
 policy_server_launcher:

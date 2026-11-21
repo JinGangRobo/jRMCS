@@ -40,6 +40,8 @@ public:
         register_input("/wheel_leg/imu/quaternion", chassis_imu_quaternion_, false);
         // 云台相对底盘的 yaw 电机角；用于"以云台系控制底盘"。
         register_input("/gimbal/yaw/angle", gimbal_yaw_angle_, false);
+        // BuffCap 电容电压；跳跃前必须高于阈值。
+        register_input("/chassis/buff_cap/vcap", buff_cap_vcap_, false);
 
         register_output(
             "/chassis/control_velocity", chassis_control_velocity_,
@@ -71,6 +73,12 @@ public:
         height_rate_ = get_parameter_or<double>("height_rate", 0.2);
         // 跳跃总时长 (sim2sim JUMP_POLICY_DURATION_S)
         jump_duration_ = get_parameter_or<double>("jump_duration", 0.55);
+        // 跳跃前 BuffCap 电容电压下限 (V)
+        jump_min_buff_cap_voltage_ =
+            get_parameter_or<double>("jump_min_buff_cap_voltage", 16.0);
+        // 跳跃策略训练侧的高度命令范围；越界只告警，不阻止触发。
+        jump_height_warn_min_ = get_parameter_or<double>("jump_height_warn_min", 0.12);
+        jump_height_warn_max_ = get_parameter_or<double>("jump_height_warn_max", 0.15);
 
         angular_z_invert_ = get_parameter_or<bool>("angular_z_invert", false);
         height_invert_ = get_parameter_or<bool>("height_invert", false);
@@ -125,9 +133,24 @@ public:
             (last_switch_left_ == rmcs_msgs::Switch::DOWN
              && last_switch_right_ == rmcs_msgs::Switch::MIDDLE);
         if (left_down && !left_down_prev && !jump_active_) {
-            jump_active_ = true;
-            jump_start_time_ = std::chrono::steady_clock::now();
-            RCLCPP_INFO(get_logger(), "[jump] triggered");
+            if (!buff_cap_vcap_.ready() || !std::isfinite(*buff_cap_vcap_)) {
+                RCLCPP_WARN(get_logger(), "[jump] ignored: buff cap voltage unavailable");
+            } else if (*buff_cap_vcap_ <= jump_min_buff_cap_voltage_) {
+                RCLCPP_WARN(
+                    get_logger(), "[jump] ignored: buff cap voltage %.2f V <= %.2f V",
+                    *buff_cap_vcap_, jump_min_buff_cap_voltage_);
+            } else {
+                jump_active_ = true;
+                jump_start_time_ = std::chrono::steady_clock::now();
+                if (height_ < jump_height_warn_min_ || height_ > jump_height_warn_max_)
+                    RCLCPP_WARN(
+                        get_logger(),
+                        "[jump] height %.3f outside training range [%.2f, %.2f]", height_,
+                        jump_height_warn_min_, jump_height_warn_max_);
+                RCLCPP_INFO(
+                    get_logger(), "[jump] triggered (buff cap voltage %.2f V)",
+                    *buff_cap_vcap_);
+            }
         }
         if (jump_active_) {
             const double elapsed = std::chrono::duration<double>(
@@ -389,6 +412,7 @@ private:
     InputInterface<rmcs_msgs::Keyboard> keyboard_;
     InputInterface<Eigen::Quaterniond> chassis_imu_quaternion_;
     InputInterface<double> gimbal_yaw_angle_;
+    InputInterface<double> buff_cap_vcap_;
 
     OutputInterface<rmcs_description::BaseLink::DirectionVector> chassis_control_velocity_;
     OutputInterface<double> chassis_control_height_;
@@ -428,6 +452,9 @@ private:
     pid::PidCalculator yaw_pid_;
     // 跳跃：双中(kRl) -> 左杆拨低 触发；持续 jump_duration_ 后自动结束。
     double jump_duration_ = 0.55;
+    double jump_min_buff_cap_voltage_ = 16.0;
+    double jump_height_warn_min_ = 0.12;
+    double jump_height_warn_max_ = 0.15;
     bool jump_active_ = false;
     double jump_phase_ = 0.0;
     std::chrono::steady_clock::time_point jump_start_time_{};

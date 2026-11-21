@@ -10,6 +10,11 @@
 
 namespace rmcs_core::controller::chassis::linkage {
 
+// 奇异点防护：与参考部署 chassis.cpp 的 kMinSin/kMinDet/kMinLegLength 一致。
+inline constexpr double kMinSin = 1e-4;
+inline constexpr double kMinDet = 1e-6;
+inline constexpr double kMinLegLength = 0.01;
+
 struct LegGeometry {
     double phi2 = 0.0;
     double phi3 = 0.0;
@@ -53,6 +58,10 @@ struct Jacobian {
 inline Jacobian solve_phi_piandao(
     double (*solver)(double, double, double, double), double phi1, double phi4, double l1,
     double l2, double eps) {
+    // 与参考部署 solveJaccobian 一致：接近奇异时不再放大差分结果。
+    const auto geometry = solve_leg_geometry(phi1, phi4, l1, l2);
+    if (std::abs(std::sin(geometry.phi3 - geometry.phi2)) < kMinSin)
+        return {0.0, 0.0};
     return {
         (solver(phi1 + eps, phi4, l1, l2) - solver(phi1 - eps, phi4, l1, l2)) / (2.0 * eps),
         (solver(phi1, phi4 + eps, l1, l2) - solver(phi1, phi4 - eps, l1, l2)) / (2.0 * eps)};
@@ -73,31 +82,41 @@ struct ForceMap {
     double j00 = 0.0, j01 = 0.0, j10 = 0.0, j11 = 0.0;
     double i00 = 0.0, i01 = 0.0, i10 = 0.0, i11 = 0.0;
     double l0 = 0.0;
+    // false 表示五连杆接近奇异，逆映射不可信；调用方应跳过力域转换和气弹簧补偿，
+    // 直接使用雅可比映射后的关节力矩（与参考部署一致）。
+    bool valid = false;
 };
 
 inline ForceMap force_map(double phi1, double phi4, double l1, double l2) {
     const auto geometry = solve_leg_geometry(phi1, phi4, l1, l2);
-    const double j11 = std::sin(geometry.phi0 - geometry.phi3) * l1
-                     * std::sin(phi1 - geometry.phi2) / std::sin(geometry.phi3 - geometry.phi2);
-    const double j12 = std::cos(geometry.phi0 - geometry.phi3) * l1
-                     * std::sin(phi1 - geometry.phi2)
-                     / (std::sin(geometry.phi3 - geometry.phi2) * geometry.l0);
-    const double j21 = std::sin(geometry.phi0 - geometry.phi2) * l1
-                     * std::sin(geometry.phi3 - phi4) / std::sin(geometry.phi3 - geometry.phi2);
-    const double j22 = std::cos(geometry.phi0 - geometry.phi2) * l1
-                     * std::sin(geometry.phi3 - phi4)
-                     / (std::sin(geometry.phi3 - geometry.phi2) * geometry.l0);
+
+    double sin_phi3_phi2 = std::sin(geometry.phi3 - geometry.phi2);
+    if (std::abs(sin_phi3_phi2) < kMinSin)
+        sin_phi3_phi2 = std::copysign(kMinSin, sin_phi3_phi2 == 0.0 ? 1.0 : sin_phi3_phi2);
+
+    const double safe_l0 = std::max(geometry.l0, kMinLegLength);
+    const double common_phi1 = l1 * std::sin(phi1 - geometry.phi2) / sin_phi3_phi2;
+    const double common_phi4 = l1 * std::sin(geometry.phi3 - phi4) / sin_phi3_phi2;
+
+    const double j11 = std::sin(geometry.phi0 - geometry.phi3) * common_phi1;
+    const double j12 = std::cos(geometry.phi0 - geometry.phi3) * common_phi1 / safe_l0;
+    const double j21 = std::sin(geometry.phi0 - geometry.phi2) * common_phi4;
+    const double j22 = std::cos(geometry.phi0 - geometry.phi2) * common_phi4 / safe_l0;
     const double det = j11 * j22 - j12 * j21;
+
     ForceMap map;
     map.j00 = j11;
     map.j01 = j12;
     map.j10 = j21;
     map.j11 = j22;
-    map.i00 = j22 / det;
-    map.i01 = -j12 / det;
-    map.i10 = -j21 / det;
-    map.i11 = j11 / det;
     map.l0 = geometry.l0;
+    map.valid = std::abs(det) >= kMinDet;
+    if (map.valid) {
+        map.i00 = j22 / det;
+        map.i01 = -j12 / det;
+        map.i10 = -j21 / det;
+        map.i11 = j11 / det;
+    }
     return map;
 }
 
