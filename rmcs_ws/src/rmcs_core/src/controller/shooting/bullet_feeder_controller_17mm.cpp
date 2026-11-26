@@ -47,6 +47,7 @@ public:
         register_input("/remote/switch/left", switch_left_);
         register_input("/remote/mouse", mouse_);
         register_input("/remote/keyboard", keyboard_);
+        register_input("/remote/button/trigger", trigger_button_, false);
 
         register_input("/auto_aim/should_shoot", should_shoot_, false);
         register_input("/auto_aim/single_shoot", single_shoot_, false);
@@ -72,6 +73,7 @@ public:
         const auto switch_left = *switch_left_;
         const auto mouse = *mouse_;
         const auto keyboard = *keyboard_;
+        const bool trigger_button = trigger_button_.ready() && *trigger_button_;
 
         using namespace rmcs_msgs;
         const bool current_should_shoot = *should_shoot_;
@@ -112,7 +114,9 @@ public:
                     if (shoot_mode == ShootMode::AUTOMATIC) {
                         auto aiming_enable = mouse_->right || (switch_right == Switch::UP);
                         auto attack_intent = mouse_->left || (switch_left == Switch::DOWN);
-                        auto triggered = aiming_enable ? *should_shoot_ : attack_intent;
+                        // 扳机始终是手动发射，不受自瞄请求影响。
+                        auto triggered =
+                            trigger_button || (aiming_enable ? *should_shoot_ : attack_intent);
                         bullet_allowance =
                             triggered ? *control_bullet_allowance_limited_by_heat_ : 0;
                     } else {
@@ -217,6 +221,7 @@ private:
     InputInterface<rmcs_msgs::Switch> switch_left_;
     InputInterface<rmcs_msgs::Mouse> mouse_;
     InputInterface<rmcs_msgs::Keyboard> keyboard_;
+    InputInterface<bool> trigger_button_;
 
     InputInterface<bool> should_shoot_;
     InputInterface<bool> single_shoot_;

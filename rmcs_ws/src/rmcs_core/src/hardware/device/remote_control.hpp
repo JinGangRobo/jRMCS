@@ -18,7 +18,9 @@ namespace rmcs_core::hardware::device {
 - vt13 valid S挡：vt13主控 | 比赛用
 - vt13 valid C挡：等同于dr16双下 | 疯车救车
 - 其他情况：dr16主控；dr16无效则进入空安全态
-- 旋钮始终来自 dr16，dr16 无效则清零
+- vt13 S挡下：拨轮映射到 /remote/rotary_knob，pause/左右自定义键/扳机单独输出
+- 其余情况下旋钮来自 dr16，dr16 无效则清零
+- /remote/online：当前是否存在有效的控制源
 */
 
 class RemoteControl {
@@ -45,6 +47,13 @@ public:
         component.register_output("/remote/mouse", mouse_output_, rmcs_msgs::Mouse::zero());
         component.register_output(
             "/remote/keyboard", keyboard_output_, rmcs_msgs::Keyboard::zero());
+
+        component.register_output("/remote/button/pause", pause_button_output_, false);
+        component.register_output("/remote/button/left_custom", left_custom_button_output_, false);
+        component.register_output(
+            "/remote/button/right_custom", right_custom_button_output_, false);
+        component.register_output("/remote/button/trigger", trigger_button_output_, false);
+        component.register_output("/remote/online", online_output_, false);
     }
 
     void register_dr16(Dr16* dr16) { dr16_ = dr16; }
@@ -68,7 +77,16 @@ public:
         *mouse_output_ = snapshot.mouse;
         *keyboard_output_ = snapshot.keyboard;
 
-        if (dr16_ && dr16_->valid()) {
+        *pause_button_output_ = snapshot.pause_button;
+        *left_custom_button_output_ = snapshot.left_custom_button;
+        *right_custom_button_output_ = snapshot.right_custom_button;
+        *trigger_button_output_ = snapshot.trigger;
+        *online_output_ = control_source != ControlSource::kInvalidSafe;
+
+        if (control_source == ControlSource::kVt13Sport) {
+            *rotary_knob_output_ = vt13_->dial();
+            *rotary_knob_switch_output_ = rmcs_msgs::Switch::UNKNOWN;
+        } else if (control_source == ControlSource::kDr16 && dr16_ && dr16_->valid()) {
             *rotary_knob_output_ = dr16_->rotary_knob();
             *rotary_knob_switch_output_ = dr16_->rotary_knob_switch();
         } else {
@@ -97,6 +115,11 @@ private:
 
         rmcs_msgs::Mouse mouse = rmcs_msgs::Mouse::zero();
         rmcs_msgs::Keyboard keyboard = rmcs_msgs::Keyboard::zero();
+
+        bool pause_button = false;
+        bool left_custom_button = false;
+        bool right_custom_button = false;
+        bool trigger = false;
     };
 
     // 超时互锁：仅当对方 valid 时本设备才允许超时失效，保证至少一路不失效
@@ -144,6 +167,10 @@ private:
             snapshot.mouse_wheel = vt13_->mouse_wheel();
             snapshot.mouse = vt13_->mouse();
             snapshot.keyboard = vt13_->keyboard();
+            snapshot.pause_button = vt13_->pause_button();
+            snapshot.left_custom_button = vt13_->left_custom_button();
+            snapshot.right_custom_button = vt13_->right_custom_button();
+            snapshot.trigger = vt13_->trigger();
             break;
         case ControlSource::kCineSafe:
             snapshot.switch_right = rmcs_msgs::Switch::DOWN;
@@ -172,6 +199,12 @@ private:
 
     rmcs_executor::Component::OutputInterface<rmcs_msgs::Mouse> mouse_output_;
     rmcs_executor::Component::OutputInterface<rmcs_msgs::Keyboard> keyboard_output_;
+
+    rmcs_executor::Component::OutputInterface<bool> pause_button_output_;
+    rmcs_executor::Component::OutputInterface<bool> left_custom_button_output_;
+    rmcs_executor::Component::OutputInterface<bool> right_custom_button_output_;
+    rmcs_executor::Component::OutputInterface<bool> trigger_button_output_;
+    rmcs_executor::Component::OutputInterface<bool> online_output_;
 };
 
 } // namespace rmcs_core::hardware::device

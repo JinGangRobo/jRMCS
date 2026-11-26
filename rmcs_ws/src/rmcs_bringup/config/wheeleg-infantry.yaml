@@ -10,11 +10,11 @@ rmcs_executor:
       - rmcs_core::referee::command::Interaction -> referee_interaction
       - rmcs_core::referee::command::interaction::Ui -> referee_ui
 
-      # - rmcs_core::controller::gimbal::SimpleGimbalController -> gimbal_controller
-      # - rmcs_core::controller::pid::ErrorPidController -> yaw_angle_pid_controller
-      # - rmcs_core::controller::pid::PidController -> yaw_velocity_pid_controller
-      # - rmcs_core::controller::pid::ErrorPidController -> pitch_angle_pid_controller
-      # - rmcs_core::controller::pid::PidController -> pitch_velocity_pid_controller
+      - rmcs_core::controller::gimbal::SimpleGimbalController -> gimbal_controller
+      - rmcs_core::controller::pid::ErrorPidController -> yaw_angle_pid_controller
+      - rmcs_core::controller::pid::PidController -> yaw_velocity_pid_controller
+      - rmcs_core::controller::pid::ErrorPidController -> pitch_angle_pid_controller
+      - rmcs_core::controller::pid::PidController -> pitch_velocity_pid_controller
 
       - rmcs_core::controller::shooting::FrictionWheelController -> friction_wheel_controller
       - rmcs_core::controller::shooting::HeatController -> heat_controller
@@ -30,17 +30,17 @@ rmcs_executor:
       # - rmcs::AutoAimComponent -> auto_aim_component
 
       # RL 轮腿链：遥控 -> 底盘控制器(命令/使能) -> 桥 -> 自定义控制器(力矩级 force_map) -> 4 髋 DM + 2 轮 M3508
-      # - rmcs_core::controller::chassis::WheelLegChassisController -> wheel_leg_chassis_controller
-      # - rmcs_core::controller::chassis::WheelLegRlImu -> wheel_leg_rl_imu
-      # - rmcs_core::controller::chassis::WheelLegRlJointState -> wheel_leg_rl_joint_state
-      # - rmcs_core::controller::chassis::WheelLegRlController -> wheel_leg_rl_controller
-      # - rmcs_core::controller::chassis::WheelLegImuBroadcaster -> wheel_leg_imu_broadcaster
-      # - rmcs_rl::RlBridge -> rl_bridge
-      # - rmcs_rl::RlBridge -> jump_rl_bridge
-      # - rmcs_rl::PolicyServerLauncher -> policy_server_launcher
+      - rmcs_core::controller::chassis::WheelLegChassisController -> wheel_leg_chassis_controller
+      - rmcs_core::controller::chassis::WheelLegRlImu -> wheel_leg_rl_imu
+      - rmcs_core::controller::chassis::WheelLegRlJointState -> wheel_leg_rl_joint_state
+      - rmcs_core::controller::chassis::WheelLegRlController -> wheel_leg_rl_controller
+      - rmcs_core::controller::chassis::WheelLegImuBroadcaster -> wheel_leg_imu_broadcaster
+      - rmcs_rl::RlBridge -> rl_bridge
+      - rmcs_rl::RlBridge -> jump_rl_bridge
+      - rmcs_rl::PolicyServerLauncher -> policy_server_launcher
 
-      # - rmcs_core::controller::diagnosis::Diagnosis -> diagnosis
-      # - rmcs_core::broadcaster::ValueBroadcaster -> value_broadcaster
+      - rmcs_core::controller::diagnosis::Diagnosis -> diagnosis
+      - rmcs_core::broadcaster::ValueBroadcaster -> value_broadcaster
 
 value_broadcaster:
   ros__parameters:
@@ -90,14 +90,14 @@ value_broadcaster:
       - /chassis/buff_cap/ccap
       - /chassis/buff_cap/cin
       - /chassis/buff_cap/online
-
+      - /debug/solver/pitch
       
 wheelleg_infantry_hardware:
   ros__parameters:
     board_serial_top_board: "D4-472C-34F2-DED6-8EBD-34D6-2DDE"
     board_serial_bottom_board: "D4-279C-71D4-6AE7-23BA-DF1E-FF68"
     yaw_motor_zero_point: 35023
-    pitch_motor_zero_point: 31582
+    pitch_motor_zero_point: 31002
 
 
 
@@ -105,7 +105,7 @@ wheelleg_infantry_hardware:
     left_front_hip_motors_zero_point: 33821
     left_back_hip_motors_zero_point: 30728
     right_front_hip_motors_zero_point: 34595
-    right_back_hip_motors_zero_point: 30316
+    right_back_hip_motors_zero_point: 30341
   
     imu_bias_x: 1
     imu_bias_y: 3
@@ -144,8 +144,8 @@ auto_aim_ui:
 
 gimbal_controller:
   ros__parameters:
-    upper_limit: -0.30
-    lower_limit: 0.35
+    upper_limit: -0.64
+    lower_limit: 0.37
     # yaw_lower_limit : 0.0
     # yaw_upper_limit : 0.0
 
@@ -169,7 +169,7 @@ yaw_angle_pid_controller:
     enable: /gimbal/yaw/alive
     kp: 16.0
     ki: 0.01
-    kd: 0.0
+    kd: 1.0
     integral_min: -10.0
     integral_max: 10.0
 
@@ -192,7 +192,7 @@ pitch_angle_pid_controller:
     enable: /gimbal/pitch/alive
     kp: 10.0
     ki: 0.01
-    kd: 0.0
+    kd: 15.0
     integral_min: -1.0
     integral_max: 1.0
 
@@ -202,9 +202,9 @@ pitch_velocity_pid_controller:
     setpoint: /gimbal/pitch/control_velocity
     control: /gimbal/pitch/control_torque
     enable: /gimbal/pitch/alive
-    kp: 1.0
+    kp: 2.0
     ki: 0.0
-    kd: 0.0
+    kd: 3.0
 
 friction_wheel_controller:
   ros__parameters:
@@ -212,8 +212,8 @@ friction_wheel_controller:
       - /gimbal/left_friction
       - /gimbal/right_friction
     friction_velocities:
-      - 700.0
-      - 700.0
+      - 680.0
+      - 680.0
     friction_soft_start_stop_time: 1.0
 
 bullet_feeder_controller:

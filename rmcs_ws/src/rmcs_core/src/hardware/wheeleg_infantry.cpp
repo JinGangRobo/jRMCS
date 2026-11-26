@@ -147,7 +147,9 @@ private:
             wheeleg_infantry.register_output("/debug/pitch/raw_angle", debug_pitch_raw_angle_);
 
             board_ = std::make_unique<librmcs::board::CBoard>(*this, board_serial);
+            board_->start_transmit().uart_config(Spec::kUarts.kUart1, {.baudrate = 921600});
             wheeleg_infantry.remote_control_->register_dr16(&dr16_);
+            wheeleg_infantry.remote_control_->register_vt13(&vt13_);
         }
 
         ~TopBoard() final = default;
@@ -158,12 +160,13 @@ private:
             if (snapshot) {
                 tf_->set_transform<rmcs_description::PitchLink, rmcs_description::OdomImu>(
                     snapshot->orientation.conjugate());
-                // tf_->set_transform<rmcs_description::BaseLink, rmcs_description::RawImu>(
-                //     snapshot->orientation);
+                tf_->set_transform<rmcs_description::BaseLink, rmcs_description::RawImu>(
+                    snapshot->orientation);
             }
             fast_tf::rcl::broadcast_all(*tf_);
 
             dr16_.update_status();
+            vt13_.update_status();
 
             if (snapshot) {
                 // 上板 IMU 装在云台上: 只供云台 yaw/pitch 稳定, 不作为整车底盘姿态。
@@ -224,6 +227,8 @@ private:
         void uart_receive_callback(const Spec::Uart& uart, const View::Uart& data) override {
             if (uart == Spec::kUarts.kDbus) {
                 dr16_.store_status(data.uart_data.data(), data.uart_data.size());
+            } else if (uart == Spec::kUarts.kUart1) {
+                vt13_.store_status(data.uart_data);
             }
         }
 
@@ -246,6 +251,7 @@ private:
         device::Bmi088Ekf imu_{device::Bmi088Ekf::Config{}};
         device::BoardClockLifter board_clock_lifter_;
         device::Dr16 dr16_;
+        device::Vt13 vt13_;
 
         int16_t imu_bias_x = 0, imu_bias_y = 0, imu_bias_z = 0;
 
@@ -423,10 +429,10 @@ private:
                     {.can_id = 0x05,
                      .can_data = gimbal_yaw_motor_.generate_torque_command().as_bytes()});
             }
+            const bool remote_online = remote_online_.ready() && *remote_online_;
             const bool double_down = *switch_left_ == rmcs_msgs::Switch::DOWN
                                   && *switch_right_ == rmcs_msgs::Switch::DOWN;
-            if (*remote_online_ && !double_down
-                && (buff_cap_tx_counter_++ % kBuffCapTxDivider == 0)) {
+            if ((buff_cap_tx_counter_++ % kBuffCapTxDivider == 0)) {
                 builder.can_transmit(
                     Spec::kCans.kCan2,
                     {.can_id = device::BuffCap::kCommandId,

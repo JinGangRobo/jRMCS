@@ -108,6 +108,12 @@ public:
     rmcs_msgs::Mouse mouse() const noexcept { return mouse_; }
     rmcs_msgs::Keyboard keyboard() const noexcept { return keyboard_; }
 
+    bool pause_button() const noexcept { return pause_button_; }
+    bool left_custom_button() const noexcept { return left_custom_button_; }
+    bool right_custom_button() const noexcept { return right_custom_button_; }
+    bool trigger() const noexcept { return trigger_; }
+    double dial() const noexcept { return dial_; }
+
 private:
     using Clock = std::chrono::steady_clock;
     using TimePoint = Clock::time_point;
@@ -222,6 +228,12 @@ private:
             .right = static_cast<bool>(data.mouse_right),
         };
         keyboard_ = std::bit_cast<rmcs_msgs::Keyboard>(data.keyboard);
+
+        pause_button_ = static_cast<bool>(data.pause_button);
+        left_custom_button_ = static_cast<bool>(data.left_custom_button);
+        right_custom_button_ = static_cast<bool>(data.right_custom_button);
+        trigger_ = static_cast<bool>(data.trigger);
+        dial_ = channel_to_double(static_cast<uint16_t>(data.dial));
     }
 
     ReadResult read_referee_style_data(const std::size_t readable, const TimePoint now) {
@@ -295,6 +307,11 @@ private:
         mouse_wheel_ = 0;
         mouse_ = rmcs_msgs::Mouse::zero();
         keyboard_ = rmcs_msgs::Keyboard::zero();
+        pause_button_ = false;
+        left_custom_button_ = false;
+        right_custom_button_ = false;
+        trigger_ = false;
+        dial_ = 0.0;
     }
 
     static double channel_to_double(int32_t value) {
@@ -339,6 +356,12 @@ private:
 
     rmcs_msgs::Mouse mouse_ = rmcs_msgs::Mouse::zero();
     rmcs_msgs::Keyboard keyboard_ = rmcs_msgs::Keyboard::zero();
+
+    bool pause_button_ = false;
+    bool left_custom_button_ = false;
+    bool right_custom_button_ = false;
+    bool trigger_ = false;
+    double dial_ = 0.0;
 };
 
 } // namespace rmcs_core::hardware::device

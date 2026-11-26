@@ -31,6 +31,7 @@ public:
         register_input("/remote/switch/right", switch_right_);
         register_input("/remote/switch/left", switch_left_);
         register_input("/remote/keyboard", keyboard_);
+        register_input("/remote/button/right_custom", right_custom_button_, false);
 
         auto friction_wheels = get_parameter("friction_wheels").as_string_array();
         auto friction_working_velocities = get_parameter("friction_velocities").as_double_array();
@@ -70,6 +71,9 @@ public:
         const auto switch_right = *switch_right_;
         const auto switch_left = *switch_left_;
         const auto keyboard = *keyboard_;
+        const bool right_custom_button = right_custom_button_.ready() && *right_custom_button_;
+        const bool right_custom_toggle = right_custom_button && !last_right_custom_button_;
+        last_right_custom_button_ = right_custom_button;
 
         using namespace rmcs_msgs;
         if ((switch_left == Switch::UNKNOWN || switch_right == Switch::UNKNOWN)
@@ -82,7 +86,8 @@ public:
             update_friction_working_velocity_outputs();
 
             if ((!last_keyboard_.v && keyboard.v)
-                || (last_switch_left_ == Switch::MIDDLE && switch_left == Switch::UP)) {
+                || (last_switch_left_ == Switch::MIDDLE && switch_left == Switch::UP)
+                || right_custom_toggle) {
                 friction_enabled_ = !friction_enabled_;
             }
 
@@ -199,10 +204,12 @@ private:
     InputInterface<rmcs_msgs::Switch> switch_right_;
     InputInterface<rmcs_msgs::Switch> switch_left_;
     InputInterface<rmcs_msgs::Keyboard> keyboard_;
+    InputInterface<bool> right_custom_button_;
 
     rmcs_msgs::Switch last_switch_right_ = rmcs_msgs::Switch::UNKNOWN;
     rmcs_msgs::Switch last_switch_left_ = rmcs_msgs::Switch::UNKNOWN;
     rmcs_msgs::Keyboard last_keyboard_ = rmcs_msgs::Keyboard::zero();
+    bool last_right_custom_button_ = false;
 
     size_t friction_count_;
 

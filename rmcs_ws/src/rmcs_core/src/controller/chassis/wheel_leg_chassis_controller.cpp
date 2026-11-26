@@ -36,6 +36,7 @@ public:
         register_input("/remote/switch/left", switch_left_);
         register_input("/remote/rotary_knob", rotary_knob_);
         register_input("/remote/keyboard", keyboard_);
+        register_input("/remote/button/pause", pause_button_, false);
 
         register_input("/wheel_leg/imu/quaternion", chassis_imu_quaternion_, false);
         // 云台相对底盘的 yaw 电机角；用于"以云台系控制底盘"。
@@ -124,15 +125,18 @@ public:
         const auto switch_right = *switch_right_;
         const auto switch_left = *switch_left_;
         const auto keyboard = *keyboard_;
+        const bool pause_button = pause_button_.ready() && *pause_button_;
         auto selected_state = wheel_leg_control_state(switch_left, switch_right);
 
-        // 跳跃触发：双中 -> 左杆拨低(右杆保持中) 的上升沿。
+        // 跳跃触发：双中 -> 左杆拨低(右杆保持中)，或 VT13 pause 键的上升沿。
         const bool left_down =
             (switch_left == rmcs_msgs::Switch::DOWN && switch_right == rmcs_msgs::Switch::MIDDLE);
         const bool left_down_prev =
             (last_switch_left_ == rmcs_msgs::Switch::DOWN
              && last_switch_right_ == rmcs_msgs::Switch::MIDDLE);
-        if (left_down && !left_down_prev && !jump_active_) {
+        const bool jump_requested =
+            (left_down && !left_down_prev) || (pause_button && !last_pause_button_);
+        if (selected_state == WheelLegControlState::kRl && jump_requested && !jump_active_) {
             if (!buff_cap_vcap_.ready() || !std::isfinite(*buff_cap_vcap_)) {
                 RCLCPP_WARN(get_logger(), "[jump] ignored: buff cap voltage unavailable");
             } else if (*buff_cap_vcap_ <= jump_min_buff_cap_voltage_) {
@@ -227,6 +231,7 @@ public:
         last_switch_left_ = switch_left;
         last_switch_right_ = switch_right;
         last_keyboard_ = keyboard;
+        last_pause_button_ = pause_button;
     }
 
 private:
@@ -410,6 +415,7 @@ private:
     InputInterface<rmcs_msgs::Switch> switch_left_;
     InputInterface<double> rotary_knob_;
     InputInterface<rmcs_msgs::Keyboard> keyboard_;
+    InputInterface<bool> pause_button_;
     InputInterface<Eigen::Quaterniond> chassis_imu_quaternion_;
     InputInterface<double> gimbal_yaw_angle_;
     InputInterface<double> buff_cap_vcap_;
@@ -429,6 +435,7 @@ private:
     rmcs_msgs::Switch last_switch_left_ = rmcs_msgs::Switch::UNKNOWN;
     rmcs_msgs::Switch last_switch_right_ = rmcs_msgs::Switch::UNKNOWN;
     rmcs_msgs::Keyboard last_keyboard_ = rmcs_msgs::Keyboard::zero();
+    bool last_pause_button_ = false;
 
     double vx_max_ = 2.5;
     double yaw_rate_max_ = 3.0;
@@ -450,7 +457,7 @@ private:
     bool allow_reverse_ = true;
     bool gimbal_follow_ = true;
     pid::PidCalculator yaw_pid_;
-    // 跳跃：双中(kRl) -> 左杆拨低 触发；持续 jump_duration_ 后自动结束。
+    // 跳跃：双中(kRl) -> 左杆拨低或 VT13 pause 键 触发；持续 jump_duration_ 后自动结束。
     double jump_duration_ = 0.55;
     double jump_min_buff_cap_voltage_ = 16.0;
     double jump_height_warn_min_ = 0.12;
