@@ -1,0 +1,7 @@
+<library path="jgarm_planning_adapters">
+  <class name="arm_moveit_config/ValidateTrajectory"
+         type="arm_moveit_config::ValidateTrajectory"
+         base_class_type="planning_interface::PlanningResponseAdapter">
+    <description>Validate waypoints and interpolated joint positions after time parameterization.</description>
+  </class>
+</library>

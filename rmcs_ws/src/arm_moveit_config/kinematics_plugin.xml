@@ -1,0 +1,7 @@
+<library path="jgarm_kinematics">
+  <class name="arm_moveit_config/JGarmKinematics"
+         type="arm_moveit_config::JGarmKinematics"
+         base_class_type="kinematics::KinematicsBase">
+    <description>JGarm seven-axis SEW analytic IK and adaptive hybrid solver.</description>
+  </class>
+</library>
