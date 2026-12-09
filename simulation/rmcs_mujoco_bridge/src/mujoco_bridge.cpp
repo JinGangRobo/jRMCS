@@ -72,9 +72,13 @@ public:
         }
         mj_forward(model_.get(), data_.get());
         if (get_parameter_or("external_simulate", false)) {
-            simulate_link_.emplace(kRmcsPort, kSimulatePort);
+            const bool task_scene = get_parameter_or("engery_task_scene", false);
+            simulate_link_.emplace(task_scene ? kTaskRmcsPort : kRmcsPort,
+                                   task_scene ? kTaskSimulatePort : kSimulatePort);
             register_output("/mujoco/native_target_position", native_target_, JointValues{});
             register_output("/mujoco/native_gripper_target", native_gripper_target_, 0.0);
+            register_output("/mujoco/native_engery_feedback", engery_feedback_, EngeryFeedback{});
+            register_output("/mujoco/native_engery_task", engery_task_, EngeryTaskFeedback{});
             register_output("/arm/gripper/motor/angle", gripper_angle_, 0.0);
             register_output("/arm/gripper/motor/velocity", gripper_velocity_, 0.0);
             register_output("/arm/gripper/motor/torque", gripper_torque_, 0.0);
@@ -130,8 +134,9 @@ private:
     }
 
     void ReadNativeState() {
-        SimulateState sample;
-        if (simulate_link_->ReceiveLatest(sample)) {
+        EngeryTaskState packet;
+        if (simulate_link_->ReceiveLatest(packet, {sizeof(SimulateState), sizeof(EngeryState)})) {
+            const auto& sample = packet.grasp.arm;
             const auto finite = [](const auto& values) {
                 return std::all_of(
                     values.begin(), values.end(), [](double x) { return std::isfinite(x); });
@@ -139,8 +144,14 @@ private:
             if (std::isfinite(sample.time) && finite(sample.position) && finite(sample.velocity)
                 && finite(sample.torque) && finite(sample.target) && finite(sample.gravity)
                 && std::isfinite(sample.gripper_angle) && std::isfinite(sample.gripper_velocity)
-                && std::isfinite(sample.gripper_torque) && std::isfinite(sample.gripper_target)) {
+                && std::isfinite(sample.gripper_torque) && std::isfinite(sample.gripper_target)
+                && std::isfinite(packet.grasp.engery.height)
+                && finite(packet.task.object_position) && finite(packet.task.object_rotation)
+                && finite(packet.task.tcp_position) && finite(packet.task.tcp_rotation)
+                && std::isfinite(packet.task.transmission)) {
                 last_native_state_ = sample;
+                last_engery_feedback_ = packet.grasp.engery;
+                last_engery_task_ = packet.task;
                 last_native_feedback_ = Clock::now();
             }
         }
@@ -160,6 +171,8 @@ private:
         *gripper_velocity_ = fresh ? last_native_state_.gripper_velocity : 0.0;
         *gripper_torque_ = fresh ? last_native_state_.gripper_torque : 0.0;
         *native_gripper_target_ = last_native_state_.gripper_target;
+        *engery_feedback_ = fresh ? last_engery_feedback_ : EngeryFeedback{};
+        *engery_task_ = fresh ? last_engery_task_ : EngeryTaskFeedback{};
     }
 
     void SendNativeTorque(double gripper_torque) const {
@@ -289,9 +302,13 @@ private:
     OutputInterface<std::array<double, 3>> simulation_gravity_;
     OutputInterface<JointValues> native_target_;
     OutputInterface<double> native_gripper_target_;
+    OutputInterface<EngeryFeedback> engery_feedback_;
+    OutputInterface<EngeryTaskFeedback> engery_task_;
     OutputInterface<double> gripper_angle_, gripper_velocity_, gripper_torque_, gripper_max_torque_;
     std::optional<SimulateLink> simulate_link_;
     SimulateState last_native_state_{};
+    EngeryFeedback last_engery_feedback_{};
+    EngeryTaskFeedback last_engery_task_{};
     Clock::time_point last_native_feedback_{};
     std::shared_ptr<Command> command_;
     rclcpp::Publisher<std_msgs::msg::String>::SharedPtr description_pub_;

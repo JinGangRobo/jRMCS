@@ -16,6 +16,9 @@
 #include <rclcpp_action/rclcpp_action.hpp>
 #include <rmcs_executor/component.hpp>
 #include <sensor_msgs/msg/joint_state.hpp>
+#include <std_msgs/msg/float64_multi_array.hpp>
+#include <std_msgs/msg/string.hpp>
+#include <std_srvs/srv/set_bool.hpp>
 
 #include "simulate_link.hpp"
 
@@ -29,15 +32,22 @@ class TrajectoryTarget final
     using Result = Action::Result;
     using GripperAction = control_msgs::action::GripperCommand;
     using GripperHandle = rclcpp_action::ServerGoalHandle<GripperAction>;
+    using JogCommand = std_msgs::msg::Float64MultiArray;
+    using SetBool = std_srvs::srv::SetBool;
+    using Clock = std::chrono::steady_clock;
     static constexpr std::size_t kAxes = std::tuple_size_v<JointValues>;
     static constexpr double kOpen = 0.032;  // m
     static constexpr double kGear = -100.0; // rad/m
 
 public:
     TrajectoryTarget()
-        : Node{get_component_name()} {
+        : Node{get_component_name(),
+               rclcpp::NodeOptions{}.automatically_declare_parameters_from_overrides(true)} {
         register_input("/arm/feedback_valid", feedback_valid_);
         register_input("/arm/simulation/time", simulation_time_);
+        register_input("/predefined/update_rate", update_rate_);
+        register_input("/mujoco/native_engery_feedback", engery_feedback_, false);
+        register_input("/mujoco/native_engery_task", engery_task_, false);
         register_input("/arm/gripper/motor/angle", gripper_angle_);
         register_input("/arm/gripper/motor/velocity", gripper_velocity_);
         register_input("/arm/gripper/motor/torque", gripper_torque_);
@@ -56,6 +66,35 @@ public:
             register_output(prefix + "/target_velocity", target_velocity_[i], 0.0);
         }
         gripper_pub_ = create_publisher<sensor_msgs::msg::JointState>("/joint_states", 10);
+        engery_pub_ =
+            create_publisher<std_msgs::msg::Float64MultiArray>("/mujoco/engery_feedback", 10);
+        task_pub_ =
+            create_publisher<std_msgs::msg::Float64MultiArray>("/mujoco/engery_task_state", 10);
+        jog_sub_ = create_subscription<JogCommand>(
+            "/mujoco/jog_joint_position", rclcpp::QoS(1),
+            [this](const JogCommand& message) { AcceptJog(message); });
+        if (get_parameter_or("explicit_control_mode", false)) {
+            requested_mode_ = ControlMode::kTrajectory;
+            mode_pub_ = create_publisher<std_msgs::msg::String>(
+                "~/control_mode", rclcpp::QoS(1).transient_local());
+            mode_service_ = create_service<SetBool>(
+                "~/set_trajectory_control",
+                [this](const SetBool::Request::SharedPtr request,
+                       SetBool::Response::SharedPtr response) {
+                    std::lock_guard lock(mutex_);
+                    if (!snapshot_.valid || trajectory_ || requested_mode_) {
+                        response->message = "Need valid feedback and an idle arm";
+                        return;
+                    }
+                    const auto mode =
+                        request->data ? ControlMode::kTrajectory : ControlMode::kJog;
+                    if (mode != control_mode_) {
+                        requested_mode_ = mode;
+                        ++snapshot_.epoch;
+                    }
+                    response->success = true;
+                });
+        }
         server_ = rclcpp_action::create_server<Action>(
             this, "/JGarm_controller/follow_joint_trajectory",
             [this](const auto&, const auto& goal) { return PrepareGoal(*goal); },
@@ -97,6 +136,8 @@ public:
                 outcome_ = {Result::INVALID_GOAL, "MuJoCo feedback lost or simulation reset"};
             if (grip_ && !grip_->outcome)
                 grip_->outcome = GripOutcome::Lost;
+            jog_target_.reset();
+            jogging_ = false;
             *enable_ = false;
             interrupted_ = false;
         }
@@ -110,23 +151,38 @@ public:
             snapshot_.lower[i] = *lower_[i];
             snapshot_.upper[i] = *upper_[i];
         }
-        const double jaw = kOpen + *gripper_angle_ / kGear;
+        snapshot_.task = engery_task_.ready() ? *engery_task_ : EngeryTaskFeedback{};
+        const double gear = snapshot_.task.transmission < 0.0 ? snapshot_.task.transmission : kGear;
+        const double jaw = kOpen + *gripper_angle_ / gear;
         // Treat small soft-limit overshoot like the bridge does for the arm joints.
         constexpr double kJawLimitTolerance = 1e-5; // m
         snapshot_.jaw_position = (jaw >= -kJawLimitTolerance && jaw <= kOpen + kJawLimitTolerance)
                                    ? std::clamp(jaw, 0.0, kOpen)
                                    : jaw;
-        snapshot_.jaw_velocity = *gripper_velocity_ / kGear;
-        snapshot_.jaw_effort = std::abs(*gripper_torque_ * kGear);
-        snapshot_.jaw_effort_limit = std::abs(*gripper_max_torque_ * kGear);
+        snapshot_.jaw_velocity = *gripper_velocity_ / gear;
+        snapshot_.jaw_effort = std::abs(*gripper_torque_ * gear);
+        snapshot_.jaw_effort_limit = std::abs(*gripper_max_torque_ * gear);
+        snapshot_.engery = engery_feedback_.ready() ? *engery_feedback_ : EngeryFeedback{};
         if (!*enable_) {
             WriteTarget(snapshot_.position, {});
             *gripper_target_ = *gripper_angle_;
             *enable_ = true;
         }
+        if (requested_mode_) {
+            // Only the RMCS update thread changes the joint reference.
+            jog_target_.reset();
+            jogging_ = false;
+            WriteTarget(snapshot_.position, {});
+            control_mode_ = *requested_mode_;
+            requested_mode_.reset();
+        }
         if (grip_ && !grip_->outcome)
             AdvanceGripper(*grip_);
-        if (!trajectory_ || outcome_)
+        if (!trajectory_) {
+            AdvanceJog();
+            return;
+        }
+        if (outcome_)
             return;
         if (cancel_requested_) {
             Finish(Result::SUCCESSFUL, "Trajectory canceled", true);
@@ -136,6 +192,8 @@ public:
     }
 
 private:
+    enum class ControlMode { kUnrestricted, kJog, kTrajectory };
+
     struct Point {
         double time = 0.0;
         JointValues position{}, velocity{};
@@ -147,6 +205,8 @@ private:
         std::uint64_t epoch = 0;
         JointValues lower{}, upper{};
         double jaw_position = 0.0, jaw_velocity = 0.0, jaw_effort = 0.0, jaw_effort_limit = 0.0;
+        EngeryFeedback engery{};
+        EngeryTaskFeedback task{};
     };
 
     struct Tolerance {
@@ -166,12 +226,63 @@ private:
         bool canceled = false;
     };
 
-    enum class GripOutcome { Reached, Canceled, Stalled, Lost };
+    void AcceptJog(const JogCommand& message) {
+        std::lock_guard lock(mutex_);
+        if (requested_mode_ || control_mode_ == ControlMode::kTrajectory)
+            return;
+        if (message.data.empty()) {
+            jog_target_.reset();
+            return;
+        }
+        if (trajectory_ || !snapshot_.valid || message.data.size() != kAxes)
+            return;
+        constexpr double kMaxLeadRad = 0.10;
+        for (std::size_t i = 0; i < kAxes; ++i) {
+            const double q = message.data[i];
+            if (!std::isfinite(q) || q < snapshot_.lower[i] || q > snapshot_.upper[i]
+                || std::abs(q - snapshot_.position[i]) > kMaxLeadRad)
+                return;
+        }
+        auto& target = jog_target_.emplace();
+        std::copy(message.data.begin(), message.data.end(), target.begin());
+        jog_received_ = Clock::now();
+    }
+
+    void AdvanceJog() {
+        constexpr auto kTimeout = std::chrono::milliseconds(200);
+        if (!jog_target_ || Clock::now() - jog_received_ >= kTimeout) {
+            if (jogging_)
+                WriteTarget(snapshot_.position, {});
+            jogging_ = false;
+            jog_target_.reset();
+            return;
+        }
+        if (!jogging_)
+            WriteTarget(snapshot_.position, {});
+        jogging_ = true;
+        constexpr double kMaxJointSpeed = 0.30; // rad/s
+        constexpr double kResponseTime = 0.04;  // s, nominal jog update period
+        const double rate = *update_rate_;
+        double scale = std::max(1.0, rate * kResponseTime);
+        for (std::size_t i = 0; i < kAxes; ++i)
+            scale = std::max(
+                scale, std::abs((*jog_target_)[i] - desired_.position[i]) * rate / kMaxJointSpeed);
+        JointValues position, velocity;
+        for (std::size_t i = 0; i < kAxes; ++i) {
+            const double step = ((*jog_target_)[i] - desired_.position[i]) / scale;
+            position[i] = desired_.position[i] + step;
+            velocity[i] = step * rate;
+        }
+        WriteTarget(position, velocity);
+    }
+
+    enum class GripOutcome { Reached, Grasped, Canceled, Stalled, Lost };
 
     struct GripGoal {
         double position, start;
         bool cancel = false;
         std::optional<GripOutcome> outcome;
+        std::optional<double> contact_since;
     };
 
     rclcpp_action::GoalResponse PrepareGripper(const control_msgs::msg::GripperCommand& command) {
@@ -183,21 +294,38 @@ private:
             || command.max_effort < 0.0
             || (command.max_effort > 0.0 && command.max_effort < snapshot_.jaw_effort_limit))
             return Response::REJECT;
-        grip_ = GripGoal{command.position, snapshot_.time, false, {}};
+        grip_ = GripGoal{command.position, snapshot_.time, false, {}, {}};
         return Response::ACCEPT_AND_EXECUTE;
     }
 
     void AdvanceGripper(GripGoal& goal) {
-        *gripper_target_ = (goal.position - kOpen) * kGear;
+        const bool task_scene = snapshot_.task.transmission < 0.0;
+        const double gear = task_scene ? snapshot_.task.transmission : kGear;
+        *gripper_target_ = (goal.position - kOpen) * gear;
+        constexpr double kContactHoldSeconds = 0.12;
+        const bool gripping = goal.position == 0.0 && snapshot_.engery.present == 1.0
+                           && snapshot_.engery.left_contact == 1.0
+                           && snapshot_.engery.right_contact == 1.0
+                           && std::abs(snapshot_.jaw_velocity) <= 0.002;
+        if (gripping) {
+            if (!goal.contact_since)
+                goal.contact_since = snapshot_.time;
+        } else {
+            goal.contact_since.reset();
+        }
         if (goal.cancel)
             goal.outcome = GripOutcome::Canceled;
+        else if (goal.contact_since && snapshot_.time - *goal.contact_since >= kContactHoldSeconds)
+            goal.outcome = GripOutcome::Grasped;
         else if (
             std::abs(goal.position - snapshot_.jaw_position) <= 0.0003
             && std::abs(snapshot_.jaw_velocity) <= 0.002)
             goal.outcome = GripOutcome::Reached;
-        else if (snapshot_.time - goal.start > 3.0)
+        else if (snapshot_.time - goal.start > (task_scene ? 5.0 : 3.0))
             goal.outcome = GripOutcome::Stalled;
-        if (goal.outcome && goal.outcome != GripOutcome::Reached)
+        // A grasp retains the closing reference so the drive keeps pressing the pads.
+        if (goal.outcome && goal.outcome != GripOutcome::Reached
+            && goal.outcome != GripOutcome::Grasped)
             *gripper_target_ = *gripper_angle_;
     }
 
@@ -238,7 +366,8 @@ private:
         Snapshot seed;
         {
             std::lock_guard lock(mutex_);
-            if (trajectory_ || !snapshot_.valid)
+            if (trajectory_ || jog_target_ || jogging_ || !snapshot_.valid || requested_mode_
+                || control_mode_ == ControlMode::kJog)
                 return Response::REJECT;
             seed = snapshot_;
         }
@@ -286,7 +415,8 @@ private:
             }
         }
         std::lock_guard lock(mutex_);
-        if (!snapshot_.valid || snapshot_.epoch != seed.epoch)
+        if (!snapshot_.valid || snapshot_.epoch != seed.epoch || jog_target_ || jogging_
+            || requested_mode_ || control_mode_ == ControlMode::kJog)
             return Response::REJECT;
         trajectory_ = std::move(plan);
         cancel_requested_ = false;
@@ -391,10 +521,17 @@ private:
         Point desired;
         std::optional<Outcome> outcome;
         std::optional<GripOutcome> grip_outcome;
+        std::string mode;
         {
             std::lock_guard lock(mutex_);
             actual = snapshot_;
             desired = desired_;
+            if (mode_pub_) {
+                mode = !actual.valid ? "waiting_for_feedback"
+                     : requested_mode_ ? "switching"
+                     : control_mode_ == ControlMode::kJog ? "jog"
+                                                         : "trajectory";
+            }
             if (handle_ && outcome_) {
                 outcome = outcome_;
                 outcome_.reset();
@@ -406,6 +543,11 @@ private:
             }
         }
 
+        if (mode_pub_) {
+            std_msgs::msg::String state;
+            state.data = mode;
+            mode_pub_->publish(state);
+        }
         if (actual.valid) {
             sensor_msgs::msg::JointState jaws;
             jaws.header.stamp = now();
@@ -413,6 +555,22 @@ private:
             jaws.position = {-actual.jaw_position, actual.jaw_position};
             jaws.velocity = {-actual.jaw_velocity, actual.jaw_velocity};
             gripper_pub_->publish(jaws);
+            if (actual.engery.present == 1.0) {
+                std_msgs::msg::Float64MultiArray feedback;
+                feedback.data = {actual.time, actual.engery.height, actual.engery.left_contact,
+                                 actual.engery.right_contact};
+                engery_pub_->publish(feedback);
+                if (actual.task.transmission < 0.0) {
+                    auto& values = feedback.data;
+                    values.insert(values.end(), {actual.task.source_support,
+                                                 actual.task.destination_support});
+                    for (const auto& vector : {actual.task.object_position, actual.task.tcp_position})
+                        values.insert(values.end(), vector.begin(), vector.end());
+                    for (const auto& quaternion : {actual.task.object_rotation, actual.task.tcp_rotation})
+                        values.insert(values.end(), quaternion.begin(), quaternion.end());
+                    task_pub_->publish(feedback);
+                }
+            }
         }
         PublishGripper(actual, grip_outcome);
         if (!handle_)
@@ -462,8 +620,8 @@ private:
         result->position = actual.jaw_position;
         result->effort = actual.jaw_effort;
         result->reached_goal = outcome == GripOutcome::Reached;
-        result->stalled = outcome == GripOutcome::Stalled;
-        if (result->reached_goal)
+        result->stalled = outcome == GripOutcome::Stalled || outcome == GripOutcome::Grasped;
+        if (result->reached_goal || outcome == GripOutcome::Grasped)
             gripper_handle_->succeed(result);
         else if (outcome == GripOutcome::Canceled)
             gripper_handle_->canceled(result);
@@ -476,8 +634,11 @@ private:
     std::array<InputInterface<double>, kAxes> position_, velocity_, lower_, upper_;
     std::array<OutputInterface<double>, kAxes> target_, target_velocity_;
     InputInterface<bool> feedback_valid_;
+    InputInterface<double> update_rate_;
     InputInterface<double> simulation_time_, gripper_angle_, gripper_velocity_;
     InputInterface<double> gripper_torque_, gripper_max_torque_;
+    InputInterface<EngeryFeedback> engery_feedback_;
+    InputInterface<EngeryTaskFeedback> engery_task_;
     OutputInterface<bool> enable_;
     OutputInterface<double> gripper_target_;
     bool interrupted_ = false;
@@ -488,13 +649,23 @@ private:
     std::optional<Trajectory> trajectory_;
     std::optional<Outcome> outcome_;
     std::optional<GripGoal> grip_;
+    std::optional<JointValues> jog_target_;
+    Clock::time_point jog_received_{};
+    bool jogging_ = false;
     bool cancel_requested_ = false;
+    ControlMode control_mode_ = ControlMode::kUnrestricted;
+    std::optional<ControlMode> requested_mode_;
 
     std::shared_ptr<GoalHandle> handle_;
     std::shared_ptr<GripperHandle> gripper_handle_;
     rclcpp_action::Server<Action>::SharedPtr server_;
     rclcpp_action::Server<GripperAction>::SharedPtr gripper_server_;
     rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr gripper_pub_;
+    rclcpp::Publisher<std_msgs::msg::Float64MultiArray>::SharedPtr engery_pub_;
+    rclcpp::Publisher<std_msgs::msg::Float64MultiArray>::SharedPtr task_pub_;
+    rclcpp::Subscription<JogCommand>::SharedPtr jog_sub_;
+    rclcpp::Publisher<std_msgs::msg::String>::SharedPtr mode_pub_;
+    rclcpp::Service<SetBool>::SharedPtr mode_service_;
     rclcpp::TimerBase::SharedPtr timer_;
 };
 

@@ -16,10 +16,18 @@
   <depend>rmcs_executor</depend>
   <depend>sensor_msgs</depend>
   <depend>std_msgs</depend>
+  <depend>std_srvs</depend>
   <depend>tinyxml2</depend>
   <depend>qtbase5-dev</depend>
+  <exec_depend>action_msgs</exec_depend>
   <exec_depend>arm_description</exec_depend>
+  <exec_depend>builtin_interfaces</exec_depend>
+  <exec_depend>geometry_msgs</exec_depend>
+  <exec_depend>moveit_msgs</exec_depend>
+  <exec_depend>rclpy</exec_depend>
   <exec_depend>rmcs_core</exec_depend>
+  <exec_depend>shape_msgs</exec_depend>
+  <exec_depend>trajectory_msgs</exec_depend>
 
   <export>
     <build_type>ament_cmake</build_type>
