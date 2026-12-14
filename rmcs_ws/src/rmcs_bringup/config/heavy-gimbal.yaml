@@ -1,0 +1,115 @@
+rmcs_executor:
+  ros__parameters:
+    update_rate: 1000.0
+    components:
+      # 云台板：ET08A + yaw/pitch + 3 摩擦轮 + 拨弹
+      - rmcs_core::hardware::HeavyGimbal -> heavy_gimbal_hardware
+      - rmcs_core::hardware::EncoderImu -> encoder_imu
+      - rmcs_core::controller::gimbal::HeavyGimbalController -> gimbal_controller
+      - rmcs_core::broadcaster::ValueBroadcaster -> value_broadcaster
+
+heavy_gimbal_hardware:
+  ros__parameters:
+    board_serial: ""
+    # CAN 指令降频：2 = 500 Hz，5 = 200 Hz（控制环仍 1 kHz）
+    command_divider: 1
+    yaw_zero_point: 39584
+    pitch_zero_point: 32981
+
+gimbal_controller:
+  ros__parameters:
+    # 速度环优先用 /gimbal/.../velocity_imu；没有就退回电机速度
+    use_imu_velocity: false 
+
+    # 限位（角度制换算成弧度）
+    # yaw：单边 ±30°
+    yaw_limit: 0.523599
+    # pitch：仰角 45° = +0.785398，俯角 10° = -0.174533
+    pitch_upper_limit: 0.95
+    pitch_lower_limit: 0.0
+    # pitch 重力前馈：τ = m*g*r*cos(pitch)
+    # 1.8 kg 只是质量，还需要力臂 r（pitch 轴到重心的水平距离）
+    # 先填 0，测出水平保持力矩后再填；符号不对就取反
+    pitch_gravity_feedforward: 0.0
+
+    # 限幅 / 摇杆
+    max_velocity: 4.0
+    max_torque: 2.5
+    joystick_sensitivity: 0.004
+    joystick_deadband: 0.05
+    joystick_bias_x: 0.0
+    joystick_bias_y: 0.0
+
+    # yaw PID
+    yaw_angle_kp: 0.0
+    yaw_angle_ki: 0.0
+    yaw_angle_kd: 0.0
+    yaw_velocity_kp: 0.0
+    yaw_velocity_ki: 0.0
+    yaw_velocity_kd: 0.0
+
+    # pitch PID
+    pitch_angle_kp: 7.0
+    pitch_angle_ki: 0.0
+    pitch_angle_kd: 0.1
+    pitch_velocity_kp: 1.5
+    pitch_velocity_ki: 0.1
+    pitch_velocity_kd: 0.15
+
+    # 摩擦轮
+    friction_speed: 550.0
+    soft_start_stop_time: 1.0
+    friction_velocity_kp: 0.0034
+    friction_velocity_ki: 0.0
+    friction_velocity_kd: 0.0094
+    friction_torque_limit: 0.35
+
+    # 拨弹盘
+    feeder_angle_per_bullet: 1.2566
+    feeder_angle_kp: 5.0
+    feeder_angle_ki: 0.0
+    feeder_angle_kd: 0.0
+    feeder_velocity_kp: 1.5
+    feeder_velocity_ki: 0.012
+    feeder_velocity_kd: 30.0
+    feeder_torque_limit: 3.0
+    feeder_jam_torque: 2.5
+    feeder_jam_frames: 100
+    feeder_jam_cooldown_frames: 1000
+    feeder_startup_frames: 1000
+    feeder_require_friction_ready: true
+
+value_broadcaster:
+  ros__parameters:
+#     # 1 kHz 控制，100 Hz 发布，方便 ros2 topic echo
+    publish_divider: 10
+    forward_list:
+      - /gimbal/yaw/raw_angle
+    #   - /gimbal/yaw/angle
+    #   - /gimbal/yaw/velocity
+    #   - /gimbal/yaw/velocity_imu
+    #   - /gimbal/yaw/torque
+    #   - /gimbal/yaw/control_torque
+    #   - /gimbal/yaw/target_angle
+    #   - /gimbal/yaw/error_code
+
+    #   - /gimbal/pitch/raw_angle
+    #   - /gimbal/pitch/angle
+    #   - /gimbal/pitch/velocity
+    #   - /gimbal/pitch/velocity_imu
+    #   - /gimbal/pitch/torque
+    #   - /gimbal/pitch/control_torque
+    #   - /gimbal/pitch/target_angle
+
+      # - /gimbal/first_friction/velocity
+      # - /gimbal/second_friction/velocity
+      # - /gimbal/third_friction/velocity
+      # - /gimbal/first_friction/control_torque
+      # - /gimbal/second_friction/control_torque
+      # - /gimbal/third_friction/control_torque
+
+      # - /gimbal/bullet_feeder/angle
+      # - /gimbal/bullet_feeder/velocity_filtered
+      # - /gimbal/bullet_feeder/torque
+      # - /gimbal/bullet_feeder/control_torque
+      # - /gimbal/bullet_feeder/target_angle
