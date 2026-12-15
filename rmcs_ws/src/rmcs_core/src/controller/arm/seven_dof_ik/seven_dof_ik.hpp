@@ -407,9 +407,10 @@ inline Vec7 wrap_to_pi(Vec7 q) {
 
 inline Real rotation_distance(Mat3 R1, Mat3 R2) {
     const Mat3 Rt = mul(transpose(R1), R2);
-    Real c = (Rt.m[0][0] + Rt.m[1][1] + Rt.m[2][2] - static_cast<Real>(1)) / static_cast<Real>(2);
-    c = clamp(c, static_cast<Real>(-1), static_cast<Real>(1));
-    return std::acos(c);
+    const Vec3 skew = vec(
+        Rt.m[2][1] - Rt.m[1][2], Rt.m[0][2] - Rt.m[2][0], Rt.m[1][0] - Rt.m[0][1]);
+    const Real trace_minus_one = Rt.m[0][0] + Rt.m[1][1] + Rt.m[2][2] - static_cast<Real>(1);
+    return std::atan2(norm(skew), trace_minus_one);
 }
 
 inline bool add_candidate(CandidateSet& set, Vec7 q, bool least_squares, uint8_t major_branch = 0) {
@@ -501,6 +502,158 @@ inline Pose forward_kinematics(const Vec7& q, const Robot& robot) {
     T.r = mul(R, robot.r_tool_home);
     T.p = p;
     return T;
+}
+
+inline Vec3 matrix_column(Mat3 const& matrix, int column) {
+    return vec(matrix.m[0][column], matrix.m[1][column], matrix.m[2][column]);
+}
+
+inline Vec3 dls_orientation_error(Mat3 const& actual, Mat3 const& target) {
+    Vec3 error = vec(0, 0, 0);
+    for (int column = 0; column < 3; ++column) {
+        error = add(error, cross(matrix_column(actual, column), matrix_column(target, column)));
+    }
+    return scale(error, static_cast<Real>(0.5));
+}
+
+// 同时计算 FK 和世界/机器人基坐标系下的 6x7 几何 Jacobian。
+// 平移行使用 m，旋转行乘 orientation_scale_m，从而与误差向量量纲一致。
+inline Pose dls_forward_and_jacobian(
+    Vec7 const& q, Robot const& robot, Real orientation_scale_m, Real jacobian[6][7]) {
+    Mat3 rotation = eye();
+    Vec3 position = robot.p[0];
+    Vec3 axes[7]{};
+    Vec3 origins[7]{};
+    for (int joint = 0; joint < 7; ++joint) {
+        axes[joint] = mul(rotation, robot.h[joint]);
+        origins[joint] = position;
+        rotation = mul(rotation, rot(robot.h[joint], q.v[joint]));
+        position = add(position, mul(rotation, robot.p[joint + 1]));
+    }
+
+    for (int joint = 0; joint < 7; ++joint) {
+        const Vec3 linear_mm = cross(axes[joint], sub(position, origins[joint]));
+        jacobian[0][joint] = linear_mm.x * static_cast<Real>(1.0e-3);
+        jacobian[1][joint] = linear_mm.y * static_cast<Real>(1.0e-3);
+        jacobian[2][joint] = linear_mm.z * static_cast<Real>(1.0e-3);
+        jacobian[3][joint] = axes[joint].x * orientation_scale_m;
+        jacobian[4][joint] = axes[joint].y * orientation_scale_m;
+        jacobian[5][joint] = axes[joint].z * orientation_scale_m;
+    }
+
+    Pose pose{};
+    pose.r = mul(rotation, robot.r_tool_home);
+    pose.p = position;
+    return pose;
+}
+
+inline bool solve_linear6(Real matrix[6][6], Real rhs[6], Real solution[6]) {
+    const Real pivot_tolerance = static_cast<Real>(1.0e-12);
+    for (int column = 0; column < 6; ++column) {
+        int pivot_row = column;
+        Real pivot_abs = absr(matrix[column][column]);
+        for (int row = column + 1; row < 6; ++row) {
+            const Real candidate_abs = absr(matrix[row][column]);
+            if (candidate_abs > pivot_abs) {
+                pivot_abs = candidate_abs;
+                pivot_row = row;
+            }
+        }
+        if (pivot_abs <= pivot_tolerance) {
+            return false;
+        }
+        if (pivot_row != column) {
+            for (int k = column; k < 6; ++k) {
+                const Real temporary = matrix[column][k];
+                matrix[column][k] = matrix[pivot_row][k];
+                matrix[pivot_row][k] = temporary;
+            }
+            const Real temporary = rhs[column];
+            rhs[column] = rhs[pivot_row];
+            rhs[pivot_row] = temporary;
+        }
+
+        const Real pivot = matrix[column][column];
+        for (int row = column + 1; row < 6; ++row) {
+            const Real factor = matrix[row][column] / pivot;
+            matrix[row][column] = static_cast<Real>(0);
+            for (int k = column + 1; k < 6; ++k) {
+                matrix[row][k] -= factor * matrix[column][k];
+            }
+            rhs[row] -= factor * rhs[column];
+        }
+    }
+
+    for (int row = 5; row >= 0; --row) {
+        Real value = rhs[row];
+        for (int column = row + 1; column < 6; ++column) {
+            value -= matrix[row][column] * solution[column];
+        }
+        solution[row] = value / matrix[row][row];
+    }
+    return true;
+}
+
+inline bool validate_dls_joint_weights(const Real weights[7]) {
+    for (int joint = 0; joint < 7; ++joint) {
+        if (!std::isfinite(weights[joint]) || weights[joint] <= static_cast<Real>(0)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// 求解加权 DLS 的单次未裁剪关节步长：
+//
+//   min ||J*dq-error||^2 + lambda^2 * dq^T*Wq*dq
+//
+//   dq = Wq^-1*J^T*(J*Wq^-1*J^T + lambda^2*I)^-1*error
+//
+// Wq 是正对角矩阵。权重越大，对应关节在冗余方向上的运动越小。
+inline bool solve_weighted_dls_step(
+    const Real jacobian[6][7], const Real error[6], Real damping_sq, const Real weights[7],
+    Real joint_step[7], const bool enabled_joints[7] = nullptr) {
+    if (!std::isfinite(damping_sq) || damping_sq <= static_cast<Real>(0)
+        || !validate_dls_joint_weights(weights)) {
+        return false;
+    }
+
+    Real inverse_weights[7]{};
+    for (int joint = 0; joint < 7; ++joint) {
+        if (enabled_joints == nullptr || enabled_joints[joint]) {
+            inverse_weights[joint] = static_cast<Real>(1) / weights[joint];
+        }
+    }
+
+    Real normal[6][6]{};
+    for (int row = 0; row < 6; ++row) {
+        for (int column = 0; column < 6; ++column) {
+            Real value = static_cast<Real>(0);
+            for (int joint = 0; joint < 7; ++joint) {
+                value += jacobian[row][joint] * inverse_weights[joint] * jacobian[column][joint];
+            }
+            normal[row][column] = value;
+        }
+        normal[row][row] += damping_sq;
+    }
+
+    Real rhs[6]{};
+    for (int row = 0; row < 6; ++row) {
+        rhs[row] = error[row];
+    }
+    Real dual_step[6]{};
+    if (!solve_linear6(normal, rhs, dual_step)) {
+        return false;
+    }
+
+    for (int joint = 0; joint < 7; ++joint) {
+        Real value = static_cast<Real>(0);
+        for (int row = 0; row < 6; ++row) {
+            value += jacobian[row][joint] * dual_step[row];
+        }
+        joint_step[joint] = inverse_weights[joint] * value;
+    }
+    return true;
 }
 
 inline void arm_points(const Vec7& q, const Robot& robot, Vec3& S, Vec3& E, Vec3& W) {
@@ -1042,6 +1195,55 @@ inline Pose forward_kinematics(const Vec7& q, const Config& cfg = default_config
 
 namespace detail {
 
+// The spherical-wrist solution supplies the seed. Project it on the full chain
+// within the local joint bounds before comparing or returning candidates.
+inline void refine_wrist_offset(const Pose& target, const Robot& robot, const Config& cfg, Vec7& q) {
+    constexpr int kMaxIterations = 8;
+    constexpr Real kOrientationScaleM = static_cast<Real>(0.1);
+    constexpr Real kDampingSquared = static_cast<Real>(1e-8);
+    constexpr Real kMaxStepRad = static_cast<Real>(0.05);
+    constexpr Real kWeights[7] = {1, 1, 1, 1, 1, 1, 1};
+    for (int iteration = 0; iteration < kMaxIterations; ++iteration) {
+        Real jacobian[6][7];
+        const Pose actual = dls_forward_and_jacobian(q, robot, kOrientationScaleM, jacobian);
+        const Vec3 position_mm = sub(target.p, actual.p);
+        const Vec3 orientation = dls_orientation_error(actual.r, target.r);
+        if (norm(position_mm) <= cfg.tolerance.position_mm
+            && rotation_distance(actual.r, target.r) <= cfg.tolerance.orientation_rad) {
+            return;
+        }
+        constexpr Real kMetersPerMillimeter = static_cast<Real>(0.001);
+        const Real error[6] = {
+            position_mm.x * kMetersPerMillimeter, position_mm.y * kMetersPerMillimeter,
+            position_mm.z * kMetersPerMillimeter, orientation.x * kOrientationScaleM,
+            orientation.y * kOrientationScaleM, orientation.z * kOrientationScaleM};
+        Real step[7];
+        if (!solve_weighted_dls_step(jacobian, error, kDampingSquared, kWeights, step)) {
+            return;
+        }
+        bool blocked = false;
+        bool free_joints[7];
+        for (int i = 0; i < 7; ++i) {
+            free_joints[i] = !(q.v[i] <= cfg.joint.lower_rad[i] && step[i] < 0)
+                             && !(q.v[i] >= cfg.joint.upper_rad[i] && step[i] > 0);
+            blocked |= !free_joints[i];
+        }
+        if (blocked && !solve_weighted_dls_step(
+                           jacobian, error, kDampingSquared, kWeights, step, free_joints)) {
+            return;
+        }
+        Real max_step = kMaxStepRad;
+        for (const Real increment : step) {
+            max_step = maxr(max_step, absr(increment));
+        }
+        for (int i = 0; i < 7; ++i) {
+            q.v[i] = clamp(
+                q.v[i] + (kMaxStepRad / max_step) * step[i], cfg.joint.lower_rad[i],
+                cfg.joint.upper_rad[i]);
+        }
+    }
+}
+
 // 固定臂角解析求解的内部实现。候选通过限位映射和 FK 检查后，由 CandidateFilter
 // 检查额外约束；基础 solve() 接受所有通过校验的候选。
 template <typename CandidateFilter>
@@ -1062,6 +1264,8 @@ inline bool solve_with_resolved_psi_filtered(
     result.psi = psi;
 
     const Mat3 R07 = detail::mul(target.r, detail::transpose(robot.r_tool_home));
+    const Real wrist_offset_mm = detail::norm(robot.p[6]);
+    const bool has_wrist_offset = wrist_offset_mm > cfg.tolerance.geometry;
 
     // 完整生成解析候选，再统一执行去重、限位和 FK 验证。
     detail::CandidateSet raw;
@@ -1080,10 +1284,18 @@ inline bool solve_with_resolved_psi_filtered(
         if (!detail::fit_to_joint_limits(raw.c[i].q, q_current, cfg, q_limited)) {
             continue;
         }
-        if (!cfg.solver.accept_least_squares && raw.c[i].least_squares) {
+        if (!has_wrist_offset && !cfg.solver.accept_least_squares && raw.c[i].least_squares) {
             continue;
         }
 
+        if (has_wrist_offset) {
+            const Pose seed_pose = detail::forward_kinematics(q_limited, robot);
+            if (detail::norm(detail::sub(seed_pose.p, target.p)) > 3 * wrist_offset_mm
+                || detail::rotation_distance(seed_pose.r, target.r) > static_cast<Real>(0.01)) {
+                continue;
+            }
+            refine_wrist_offset(target, robot, cfg, q_limited);
+        }
         const Pose check = detail::forward_kinematics(q_limited, robot);
         const Real pos_err = detail::norm(detail::sub(check.p, target.p));
         const Real ori_err = detail::rotation_distance(check.r, target.r);
