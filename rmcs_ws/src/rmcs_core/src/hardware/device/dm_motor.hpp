@@ -197,7 +197,8 @@ public:
             (static_cast<double>(velocity_raw) - 2048.0) / 4096.0 * 60.0 * (reversed_ ? -1.0 : 1.0);
 
         // Torque unit: N*m
-        torque_ = (static_cast<double>(torque_raw) - 2048.0) / 4096.0 * 20.0;
+        torque_ =
+            (static_cast<double>(torque_raw) - 2048.0) / 4096.0 * 20.0 * (reversed_ ? -1.0 : 1.0);
 
         if (alive_watchdog_.tick()) {
             *alive_output_ = false;
@@ -233,6 +234,8 @@ public:
     }
 
     CanPacket8 generate_torque_command() const { return generate_torque_command(control_torque()); }
+
+    static CanPacket8 generate_disable_command() { return generate_error_command(0xfd); }
 
     CanPacket8 generate_velocity_command(double control_velocity) const {
         if (std::isnan(control_velocity))
