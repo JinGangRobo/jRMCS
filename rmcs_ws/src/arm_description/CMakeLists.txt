@@ -10,10 +10,15 @@ if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
 endif()
 
 find_package(ament_cmake_auto REQUIRED)
-ament_auto_find_build_dependencies()
+ament_auto_find_build_dependencies(REQUIRED xacro)
+
+# Keep the installed model readable by plain URDF parsers.
+xacro_add_xacro_file(urdf/JGarm.urdf JGarm.urdf)
+add_custom_target(jgarm_urdf ALL DEPENDS "${XACRO_OUTPUT_FILE}")
+install(FILES "${XACRO_OUTPUT_FILE}" DESTINATION share/${PROJECT_NAME}/urdf)
 
 install(
-  DIRECTORY urdf launch meshes
+  DIRECTORY launch meshes
   DESTINATION share/${PROJECT_NAME}
 )
 

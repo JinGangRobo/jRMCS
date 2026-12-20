@@ -2,25 +2,12 @@
 <!-- This URDF was automatically created by SolidWorks to URDF Exporter! Originally created by Stephen Brawner (brawner@gmail.com)
      Commit Version: 1.6.0-4-g7f85cfe  Build Version: 1.6.7995.38578
      For more information, please see http://wiki.ros.org/sw_urdf_exporter -->
-<!-- CAD inertials are provisional and pending mass/COM updates. -->
-<robot
-  name="JGarm">
+<robot name="JGarm" xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:include filename="JGarm.inertials.xacro" />
+
   <link
     name="base_link">
-    <inertial>
-      <origin
-        xyz="0.0211027899793866 -1.09088660655148 0.0121155810269217"
-        rpy="0 0 0" />
-      <mass
-        value="0.957753892717158" />
-      <inertia
-        ixx="0.00111616643009551"
-        ixy="5.57738125771537E-08"
-        ixz="-6.13373883633753E-08"
-        iyy="0.000708689260903026"
-        iyz="1.70272545363289E-08"
-        izz="0.00163506088003434" />
-    </inertial>
+    <xacro:base_link_inertial />
     <visual>
       <origin
         xyz="0 0 0"
@@ -47,20 +34,7 @@
   </link>
   <link
     name="Link1">
-    <inertial>
-      <origin
-        xyz="-1.69488994077316E-05 0.0526467966295401 0.00143329636281672"
-        rpy="0 0 0" />
-      <mass
-        value="0.816775458676405" />
-      <inertia
-        ixx="0.000619766842039681"
-        ixy="3.81591929601126E-09"
-        ixz="1.14938781929104E-08"
-        iyy="0.000670951732240398"
-        iyz="-3.54416491365851E-09"
-        izz="0.00100069236901836" />
-    </inertial>
+    <xacro:Link1_inertial />
     <visual>
       <origin
         xyz="0 0 0"
@@ -105,20 +79,7 @@
   </joint>
   <link
     name="Link2">
-    <inertial>
-      <origin
-        xyz="-0.106493417582605 -5.75667242871947E-06 0.0418900573542369"
-        rpy="0 0 0" />
-      <mass
-        value="0.374314667466493" />
-      <inertia
-        ixx="0.000207773571147814"
-        ixy="1.37174979577942E-08"
-        ixz="-4.06197146363802E-08"
-        iyy="0.000428253944173291"
-        iyz="6.60825305558015E-08"
-        izz="0.000455874108498539" />
-    </inertial>
+    <xacro:Link2_inertial />
     <visual>
       <origin
         xyz="0 0 0"
@@ -163,20 +124,7 @@
   </joint>
   <link
     name="Link3">
-    <inertial>
-      <origin
-        xyz="2.8212790189025E-05 -0.000238542720269203 0.0420620534945683"
-        rpy="0 0 0" />
-      <mass
-        value="0.295744633147401" />
-      <inertia
-        ixx="0.000128193346019131"
-        ixy="1.19829409751767E-08"
-        ixz="-1.03859660945336E-07"
-        iyy="0.00018296185998716"
-        iyz="5.57966088738902E-09"
-        izz="0.000119634727302693" />
-    </inertial>
+    <xacro:Link3_inertial />
     <visual>
       <origin
         xyz="0 0 0"
@@ -221,20 +169,7 @@
   </joint>
   <link
     name="Link4">
-    <inertial>
-      <origin
-        xyz="0.0534848300082419 0.0747818356633998 0.0330269857589315"
-        rpy="0 0 0" />
-      <mass
-        value="0.475385069536831" />
-      <inertia
-        ixx="0.000523375089104846"
-        ixy="-0.000211370039984368"
-        ixz="6.48486007537064E-10"
-        iyy="0.000520474863652181"
-        iyz="-9.09367895074731E-08"
-        izz="0.000918136052997833" />
-    </inertial>
+    <xacro:Link4_inertial />
     <visual>
       <origin
         xyz="0 0 0"
@@ -279,20 +214,7 @@
   </joint>
   <link
     name="Link5">
-    <inertial>
-      <origin
-        xyz="-1.10974501124905E-05 0.0079757648022669 0.0787569126356398"
-        rpy="0 0 0" />
-      <mass
-        value="0.506489740423937" />
-      <inertia
-        ixx="0.000685873935583409"
-        ixy="3.89511060758757E-08"
-        ixz="-6.42015752775294E-07"
-        iyy="0.000672504880746027"
-        iyz="-1.15879469706886E-07"
-        izz="0.000236383015124393" />
-    </inertial>
+    <xacro:Link5_inertial />
     <visual>
       <origin
         xyz="0 0 0"
@@ -337,20 +259,7 @@
   </joint>
   <link
     name="Link6">
-    <inertial>
-      <origin
-        xyz="-0.0576434154615562 6.61994408147903E-05 0.0480346109263377"
-        rpy="0 0 0" />
-      <mass
-        value="0.49635224990337" />
-      <inertia
-        ixx="0.000684113119110178"
-        ixy="2.16316099530966E-07"
-        ixz="-2.63101717567127E-07"
-        iyy="0.00104189399877797"
-        iyz="2.20911728498901E-06"
-        izz="0.000617799108443043" />
-    </inertial>
+    <xacro:Link6_inertial />
     <visual>
       <origin
         xyz="0 0 0"
@@ -395,20 +304,7 @@
   </joint>
   <link
     name="Link7">
-    <inertial>
-      <origin
-        xyz="1.64582892470122E-06 4.37900953697799E-05 0.0324556294665437"
-        rpy="0 0 0" />
-      <mass
-        value="0.215574321052994" />
-      <inertia
-        ixx="5.51547742514532E-05"
-        ixy="-2.45162627320334E-08"
-        ixz="-6.38239621196913E-10"
-        iyy="6.02811938722217E-05"
-        iyz="3.89079858097435E-08"
-        izz="9.5637651182794E-05" />
-    </inertial>
+    <xacro:Link7_inertial />
     <visual>
       <origin
         xyz="0 0 0"
@@ -453,20 +349,7 @@
   </joint>
   <link
     name="Link8">
-    <inertial>
-      <origin
-        xyz="0.00968867111548288 -0.0110715617214392 0.0142458465569841"
-        rpy="0 0 0" />
-      <mass
-        value="0.0971480319510167" />
-      <inertia
-        ixx="5.19875804655278E-05"
-        ixy="4.93484676951875E-08"
-        ixz="2.84447215758794E-07"
-        iyy="6.81376916856166E-05"
-        iyz="-1.34162201265417E-07"
-        izz="2.15593314230724E-05" />
-    </inertial>
+    <xacro:Link8_inertial />
     <visual>
       <origin
         xyz="0 0 0"
@@ -511,20 +394,7 @@
   </joint>
   <link
     name="Link9">
-    <inertial>
-      <origin
-        xyz="0.00968867111548288 0.0110715617214361 -0.0142457744700877"
-        rpy="0 0 0" />
-      <mass
-        value="0.0971480319510165" />
-      <inertia
-        ixx="5.19875804655297E-05"
-        ixy="-4.93484676952112E-08"
-        ixz="-2.84447215761931E-07"
-        iyy="6.81376916856187E-05"
-        iyz="-1.34162201264726E-07"
-        izz="2.15593314230725E-05" />
-    </inertial>
+    <xacro:Link9_inertial />
     <visual>
       <origin
         xyz="0 0 0"

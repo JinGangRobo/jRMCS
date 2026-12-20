@@ -1,0 +1,176 @@
+<?xml version="1.0" encoding="utf-8"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <!-- 2026-12-20 同步自 /home/hanner/下载/机械臂总装(2).urdf（修正 base_link.iyy 负号为正值）。
+       mass 为质量 (kg)，origin.xyz 为质心在连杆坐标系中的位置 (m)。
+       inertia 为绕质心的惯量张量 (kg·m²)，坐标轴与连杆坐标轴平行，rpy 保持为零。 -->
+
+  <xacro:macro name="base_link_inertial">
+    <inertial>
+      <origin
+        xyz="0.0211027899793866 -1.09088660655148 0.0121155810269217"
+        rpy="0 0 0" />
+      <mass
+        value="0.957753892717158" />
+      <inertia
+        ixx="0.0020612"
+        ixy="0.0000272"
+        ixz="0.0000072"
+        iyy="0.0021826"
+        iyz="-0.0000041"
+        izz="0.0013606" />
+    </inertial>
+  </xacro:macro>
+
+  <xacro:macro name="Link1_inertial">
+    <inertial>
+      <origin
+        xyz="-1.69488994077316E-05 0.0526467966295401 0.00143329636281672"
+        rpy="0 0 0" />
+      <mass
+        value="1.4232256" />
+      <inertia
+        ixx="0.0023434"
+        ixy="0.0000067"
+        ixz="0.0000011"
+        iyy="0.0015969"
+        iyz="0.0000067"
+        izz="0.0021364" />
+    </inertial>
+  </xacro:macro>
+
+  <xacro:macro name="Link2_inertial">
+    <inertial>
+      <origin
+        xyz="-0.106493417582605 -5.75667242871947E-06 0.0418900573542369"
+        rpy="0 0 0" />
+      <mass
+        value="0.374314667466493" />
+      <inertia
+        ixx="0.0010511"
+        ixy="-0.0000002"
+        ixz="-0.0000157"
+        iyy="0.0012752"
+        iyz="-0.0000003"
+        izz="0.0005737" />
+    </inertial>
+  </xacro:macro>
+
+  <xacro:macro name="Link3_inertial">
+    <inertial>
+      <origin
+        xyz="2.8212790189025E-05 -0.000238542720269203 0.0420620534945683"
+        rpy="0 0 0" />
+      <mass
+        value="0.295744633147401" />
+      <inertia
+        ixx="0.0004407"
+        ixy="0.0000006"
+        ixz="0.0000022"
+        iyy="0.0005046"
+        iyz="0.0000006"
+        izz="0.0003404" />
+    </inertial>
+  </xacro:macro>
+
+  <xacro:macro name="Link4_inertial">
+    <inertial>
+      <origin
+        xyz="0.0534848300082419 0.0747818356633998 0.0330269857589315"
+        rpy="0 0 0" />
+      <mass
+        value="0.475385069536831" />
+      <inertia
+        ixx="0.0018158"
+        ixy="0.0000005"
+        ixz="-0.0000015"
+        iyy="0.0015690"
+        iyz="-0.0003989"
+        izz="0.0010984" />
+    </inertial>
+  </xacro:macro>
+
+  <xacro:macro name="Link5_inertial">
+    <inertial>
+      <origin
+        xyz="-1.10974501124905E-05 0.0079757648022669 0.0787569126356398"
+        rpy="0 0 0" />
+      <mass
+        value="0.506489740423937" />
+      <inertia
+        ixx="0.0019397"
+        ixy="0.0000006"
+        ixz="-0.0000886"
+        iyy="0.0024439"
+        iyz="-0.0000001"
+        izz="0.0010547" />
+    </inertial>
+  </xacro:macro>
+
+  <xacro:macro name="Link6_inertial">
+    <inertial>
+      <origin
+        xyz="-0.0576434154615562 6.61994408147903E-05 0.0480346109263377"
+        rpy="0 0 0" />
+      <mass
+        value="0.49635224990337" />
+      <inertia
+        ixx="0.0007327"
+        ixy="-0.0000022"
+        ixz="0.0000000"
+        iyy="0.0011567"
+        iyz="-0.0000009"
+        izz="0.0007655" />
+    </inertial>
+  </xacro:macro>
+
+  <xacro:macro name="Link7_inertial">
+    <inertial>
+      <origin
+        xyz="1.64582892470122E-06 4.37900953697799E-05 0.0324556294665437"
+        rpy="0 0 0" />
+      <mass
+        value="0.215574321052994" />
+      <inertia
+        ixx="0.0002284"
+        ixy="0.0000001"
+        ixz="0.0000005"
+        iyy="0.0002212"
+        iyz="0.0000000"
+        izz="0.0001797" />
+    </inertial>
+  </xacro:macro>
+
+  <xacro:macro name="Link8_inertial">
+    <inertial>
+      <origin
+        xyz="0.00968867111548288 -0.0110715617214392 0.0142458465569841"
+        rpy="0 0 0" />
+      <mass
+        value="0.0971480319510167" />
+      <inertia
+        ixx="0.0000496"
+        ixy="0.0000087"
+        ixz="0.0000165"
+        iyy="0.0001071"
+        iyz="-0.0000111"
+        izz="0.0000793" />
+    </inertial>
+  </xacro:macro>
+
+  <xacro:macro name="Link9_inertial">
+    <inertial>
+      <origin
+        xyz="0.00968867111548288 0.0110715617214361 -0.0142457744700877"
+        rpy="0 0 0" />
+      <mass
+        value="0.0971480319510165" />
+      <inertia
+        ixx="0.0000496"
+        ixy="0.0000087"
+        ixz="-0.0000165"
+        iyy="0.0001071"
+        iyz="0.0000111"
+        izz="0.0000793" />
+    </inertial>
+  </xacro:macro>
+</robot>
