@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 #include <rclcpp/node.hpp>
 #include <rmcs_executor/component.hpp>
@@ -97,14 +98,14 @@ public:
         , dt_(get_parameter_or("dt", 0.001)) {
 
         register_input(get_parameter("target_velocity").as_string(), target_velocity_);
-        register_output(get_parameter("planned_velocity").as_string(), planned_velocity_, 0.0);
+        register_output(get_parameter("planned_velocity").as_string(), planned_velocity_, kNaN);
     }
 
     void update() override {
         const double target = *target_velocity_;
         if (!std::isfinite(target) || !(dt_ > 0.0)) {
             planner_.reset();
-            *planned_velocity_ = 0.0;
+            *planned_velocity_ = kNaN;
             return;
         }
 
@@ -112,6 +113,7 @@ public:
     }
 
 private:
+    static constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
     SCurveVelocityPlanner::Config load_config() {
         SCurveVelocityPlanner::Config config;
         config.max_acceleration = get_parameter_or("max_acceleration", 80.0);
