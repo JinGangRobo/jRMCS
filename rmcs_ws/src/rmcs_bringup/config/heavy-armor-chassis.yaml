@@ -1,0 +1,530 @@
+rmcs_executor:
+  ros__parameters:
+    update_rate: 1000.0
+    components:
+      - rmcs_core::hardware::HeavyArmorChassis -> chassis_hardware
+      - rmcs_core::controller::chassis::HeavyArmorClimberController -> climber_controller
+      - rmcs_core::controller::chassis::HeavyArmorChassisController -> chassis_controller
+      - rmcs_core::controller::chassis::HeavyArmorSteeringController -> steering_controller
+
+      - rmcs_core::filter::AngleVelocityFilter -> left_front_steering_velocity_filter
+      - rmcs_core::controller::pid::ErrorPidController -> left_front_steering_angle_pid
+      - rmcs_core::controller::chassis::SCurveVelocityController -> left_front_steering_velocity_s_curve
+      - rmcs_core::controller::pid::PidController -> left_front_steering_velocity_pid
+
+      - rmcs_core::filter::AngleVelocityFilter -> left_back_steering_velocity_filter
+      - rmcs_core::controller::pid::ErrorPidController -> left_back_steering_angle_pid
+      - rmcs_core::controller::chassis::SCurveVelocityController -> left_back_steering_velocity_s_curve
+      - rmcs_core::controller::pid::PidController -> left_back_steering_velocity_pid
+
+      - rmcs_core::filter::AngleVelocityFilter -> right_back_steering_velocity_filter
+      - rmcs_core::controller::pid::ErrorPidController -> right_back_steering_angle_pid
+      - rmcs_core::controller::chassis::SCurveVelocityController -> right_back_steering_velocity_s_curve
+      - rmcs_core::controller::pid::PidController -> right_back_steering_velocity_pid
+
+      - rmcs_core::filter::AngleVelocityFilter -> right_front_steering_velocity_filter
+      - rmcs_core::controller::pid::ErrorPidController -> right_front_steering_angle_pid
+      - rmcs_core::controller::chassis::SCurveVelocityController -> right_front_steering_velocity_s_curve
+      - rmcs_core::controller::pid::PidController -> right_front_steering_velocity_pid
+
+      - rmcs_core::controller::pid::PidController -> left_front_wheel_velocity_pid
+      - rmcs_core::controller::pid::PidController -> left_back_wheel_velocity_pid
+      - rmcs_core::controller::pid::PidController -> right_back_wheel_velocity_pid
+      - rmcs_core::controller::pid::PidController -> right_front_wheel_velocity_pid
+
+      - rmcs_core::controller::pid::PidController -> left_track_velocity_pid
+      - rmcs_core::controller::pid::PidController -> right_track_velocity_pid
+      - rmcs_core::controller::pid::PidController -> left_rear_leg_velocity_pid
+      - rmcs_core::controller::pid::PidController -> right_rear_leg_velocity_pid
+
+      - rmcs_core::controller::diagnosis::Diagnosis -> diagnosis
+      - rmcs_core::broadcaster::ValueBroadcaster -> value_broadcaster
+      - rmcs_core::debug::ValueCollector -> value_collector
+
+chassis_hardware:
+  ros__parameters:
+    board_serial_chassis_board: "D4-1E4A-0E70-E31D-9E39-7894-3AA9"
+    board_serial_climber_board: "AF-EB60-3BBA-4866-D260-99FD-C946-D728-1661"
+    feedback_only: false
+    drive_can_tx_divider: 1
+    imu_mount_rpy_deg: [0.0, 0.0, 0.0]
+
+climber_controller:
+  ros__parameters:
+    # ET08A switches (with SA=UP):
+    #   SC=UP:     IDLE (normal driving; climber motors at NaN)
+    #   SC=MIDDLE: MANUAL (set SB=MIDDLE & SD=DOWN first; SD=UP drives tracks, SB=DOWN/UP deploys/retracts rear legs)
+    #   SC=DOWN:   AUTO climb state machine (enabled only when enable_auto_climb=true)
+    enable_track_drive: true
+    enable_rear_leg_drive: true
+    enable_auto_climb: false
+
+    track_velocity: 8.0
+    leg_deploy_velocity: 12.0
+    leg_retract_velocity: 12.0
+
+    track_sync_gain: 0.0
+    leg_sync_gain: 0.0
+    hold_leg_on_stop: false
+    max_track_overspeed: 45.0
+    max_leg_overspeed: 40.0
+
+    leg_blocked_torque: 1.5
+    leg_blocked_velocity: 0.4
+    leg_blocked_confirm_ms: 80
+
+    approach_pitch_deg: 18.0
+    leveled_pitch_deg: 4.0
+    pitch_confirm_ms: 50
+    approach_vx: 0.4
+    deploy_vx: 0.15
+    dash_vx: 0.6
+    retract_vx: 0.15
+    approach_timeout_s: 6.0
+    leg_timeout_s: 5.0
+    dash_min_s: 0.3
+    dash_timeout_s: 4.0
+
+chassis_controller:
+  ros__parameters:
+    max_translational_velocity: 3.0
+    max_angular_velocity: 5.0
+    stick_deadband: 0.03
+    require_stick_centered_on_enable: true
+
+steering_controller:
+  ros__parameters:
+    # Photogate homing/calibration mode:
+    #   "monitor":   read-only photogate check (zero torque; spin by hand to verify C3..C6 wiring)
+    #   "calibrate": one-time calibration (hand-align to forward 0 rad, enable SA -> +1 turn)
+    #   "home":      auto half-turn homing using *_edge_angles -> align to 0 rad -> swerve driving
+    mode: home
+    axes:
+      - left_front
+      - left_back
+      - right_back
+      - right_front
+    search_velocity: 3.0
+    align_tolerance_deg: 3.0
+    blocked_width_min_deg: 170.0
+    blocked_width_max_deg: 190.0
+    max_home_search_deg: 210.0
+    max_calibrate_search_deg: 420.0
+    require_stick_centered_on_enable: true
+    left_front_edge_angles: [4.465706, 1.306760]  # fall=255.87 deg, rise=74.87 deg, width=179.01 deg
+    left_back_edge_angles: [0.729312, 3.849908]   # fall=41.79 deg, rise=220.58 deg, width=178.80 deg
+    right_back_edge_angles: [0.298839, 3.444746]  # fall=17.12 deg, rise=197.37 deg, width=180.25 deg
+    right_front_edge_angles: [5.994413, 2.862312] # fall=343.45 deg, rise=164.00 deg, width=180.54 deg
+
+    wheel_radius: 0.105
+    left_front_position: [0.162, 0.186]
+    left_back_position: [-0.180, 0.182]
+    right_back_position: [-0.180, -0.182]
+    right_front_position: [0.162, -0.186]
+
+    steering_angle_sign: 1.0
+    max_wheel_velocity: 40.0
+    max_steering_velocity: 22.0
+    max_wheel_overspeed: 75.0
+    zero_velocity_threshold: 0.02
+    flip_hysteresis_deg: 15.0
+    brake_on_zero_command: true
+    enable_wheel_drive: true
+
+
+left_front_steering_velocity_filter:
+  ros__parameters:
+    angle: /chassis/left_front_steering/angle
+    alive: /chassis/left_front_steering/alive
+    velocity: /chassis/left_front_steering/filtered_velocity
+    dt: 0.001
+    natural_frequency: 38.0
+    damping_ratio: 0.85
+
+left_front_steering_angle_pid:
+  ros__parameters:
+    measurement: /chassis/left_front_steering/control_angle_error
+    feedforward: /chassis/left_front_steering/control_velocity_feedforward
+    control: /chassis/left_front_steering/target_velocity
+    kp: 10.5
+    ki: 0.0
+    kd: 0.0
+    integral_min: -50.0
+    integral_max: 50.0
+    output_min: -12.0
+    output_max: 12.0
+
+left_front_steering_velocity_s_curve:
+  ros__parameters:
+    target_velocity: /chassis/left_front_steering/target_velocity
+    planned_velocity: /chassis/left_front_steering/control_velocity
+    dt: 0.001
+    max_acceleration: 130.0
+    max_jerk: 9000.0
+    zero_velocity: 0.25
+    zero_acceleration: 25.0
+    time_constant: 0.008
+
+left_front_steering_velocity_pid:
+  ros__parameters:
+    measurement: /chassis/left_front_steering/filtered_velocity
+    setpoint: /chassis/left_front_steering/control_velocity
+    control: /chassis/left_front_steering/control_torque
+    kp: 0.12
+    ki: 0.0018
+    kd: 0.0
+    integral_min: -1000.0
+    integral_max: 1000.0
+    output_min: -2.5
+    output_max: 2.5
+
+left_back_steering_velocity_filter:
+  ros__parameters:
+    angle: /chassis/left_back_steering/angle
+    alive: /chassis/left_back_steering/alive
+    velocity: /chassis/left_back_steering/filtered_velocity
+    dt: 0.001
+    natural_frequency: 38.0
+    damping_ratio: 0.85
+
+left_back_steering_angle_pid:
+  ros__parameters:
+    measurement: /chassis/left_back_steering/control_angle_error
+    feedforward: /chassis/left_back_steering/control_velocity_feedforward
+    control: /chassis/left_back_steering/target_velocity
+    kp: 10.5
+    ki: 0.0
+    kd: 0.0
+    integral_min: -50.0
+    integral_max: 50.0
+    output_min: -12.0
+    output_max: 12.0
+
+left_back_steering_velocity_s_curve:
+  ros__parameters:
+    target_velocity: /chassis/left_back_steering/target_velocity
+    planned_velocity: /chassis/left_back_steering/control_velocity
+    dt: 0.001
+    max_acceleration: 130.0
+    max_jerk: 9000.0
+    zero_velocity: 0.25
+    zero_acceleration: 25.0
+    time_constant: 0.008
+
+left_back_steering_velocity_pid:
+  ros__parameters:
+    measurement: /chassis/left_back_steering/filtered_velocity
+    setpoint: /chassis/left_back_steering/control_velocity
+    control: /chassis/left_back_steering/control_torque
+    kp: 0.12
+    ki: 0.0018
+    kd: 0.0
+    integral_min: -1000.0
+    integral_max: 1000.0
+    output_min: -2.5
+    output_max: 2.5
+
+right_back_steering_velocity_filter:
+  ros__parameters:
+    angle: /chassis/right_back_steering/angle
+    alive: /chassis/right_back_steering/alive
+    velocity: /chassis/right_back_steering/filtered_velocity
+    dt: 0.001
+    natural_frequency: 38.0
+    damping_ratio: 0.85
+
+right_back_steering_angle_pid:
+  ros__parameters:
+    measurement: /chassis/right_back_steering/control_angle_error
+    feedforward: /chassis/right_back_steering/control_velocity_feedforward
+    control: /chassis/right_back_steering/target_velocity
+    kp: 10.5
+    ki: 0.0
+    kd: 0.0
+    integral_min: -50.0
+    integral_max: 50.0
+    output_min: -12.0
+    output_max: 12.0
+
+right_back_steering_velocity_s_curve:
+  ros__parameters:
+    target_velocity: /chassis/right_back_steering/target_velocity
+    planned_velocity: /chassis/right_back_steering/control_velocity
+    dt: 0.001
+    max_acceleration: 130.0
+    max_jerk: 9000.0
+    zero_velocity: 0.25
+    zero_acceleration: 25.0
+    time_constant: 0.008
+
+right_back_steering_velocity_pid:
+  ros__parameters:
+    measurement: /chassis/right_back_steering/filtered_velocity
+    setpoint: /chassis/right_back_steering/control_velocity
+    control: /chassis/right_back_steering/control_torque
+    kp: 0.12
+    ki: 0.0018
+    kd: 0.0
+    integral_min: -1000.0
+    integral_max: 1000.0
+    output_min: -2.5
+    output_max: 2.5
+
+right_front_steering_velocity_filter:
+  ros__parameters:
+    angle: /chassis/right_front_steering/angle
+    alive: /chassis/right_front_steering/alive
+    velocity: /chassis/right_front_steering/filtered_velocity
+    dt: 0.001
+    natural_frequency: 38.0
+    damping_ratio: 0.85
+
+right_front_steering_angle_pid:
+  ros__parameters:
+    measurement: /chassis/right_front_steering/control_angle_error
+    feedforward: /chassis/right_front_steering/control_velocity_feedforward
+    control: /chassis/right_front_steering/target_velocity
+    kp: 10.5
+    ki: 0.0
+    kd: 0.0
+    integral_min: -50.0
+    integral_max: 50.0
+    output_min: -12.0
+    output_max: 12.0
+
+right_front_steering_velocity_s_curve:
+  ros__parameters:
+    target_velocity: /chassis/right_front_steering/target_velocity
+    planned_velocity: /chassis/right_front_steering/control_velocity
+    dt: 0.001
+    max_acceleration: 130.0
+    max_jerk: 9000.0
+    zero_velocity: 0.25
+    zero_acceleration: 25.0
+    time_constant: 0.008
+
+right_front_steering_velocity_pid:
+  ros__parameters:
+    measurement: /chassis/right_front_steering/filtered_velocity
+    setpoint: /chassis/right_front_steering/control_velocity
+    control: /chassis/right_front_steering/control_torque
+    kp: 0.12
+    ki: 0.0018
+    kd: 0.0
+    integral_min: -1000.0
+    integral_max: 1000.0
+    output_min: -2.5
+    output_max: 2.5
+
+left_front_wheel_velocity_pid:
+  ros__parameters:
+    measurement: /chassis/left_front_wheel/velocity
+    setpoint: /chassis/left_front_wheel/control_velocity
+    control: /chassis/left_front_wheel/control_torque
+    kp: 0.15
+    ki: 0.0008
+    kd: 0.0
+    integral_min: -300.0
+    integral_max: 300.0
+    output_min: -4.5
+    output_max: 4.5
+
+left_back_wheel_velocity_pid:
+  ros__parameters:
+    measurement: /chassis/left_back_wheel/velocity
+    setpoint: /chassis/left_back_wheel/control_velocity
+    control: /chassis/left_back_wheel/control_torque
+    kp: 0.15
+    ki: 0.0008
+    kd: 0.0
+    integral_min: -300.0
+    integral_max: 300.0
+    output_min: -4.5
+    output_max: 4.5
+
+right_back_wheel_velocity_pid:
+  ros__parameters:
+    measurement: /chassis/right_back_wheel/velocity
+    setpoint: /chassis/right_back_wheel/control_velocity
+    control: /chassis/right_back_wheel/control_torque
+    kp: 0.15
+    ki: 0.0008
+    kd: 0.0
+    integral_min: -300.0
+    integral_max: 300.0
+    output_min: -4.5
+    output_max: 4.5
+
+right_front_wheel_velocity_pid:
+  ros__parameters:
+    measurement: /chassis/right_front_wheel/velocity
+    setpoint: /chassis/right_front_wheel/control_velocity
+    control: /chassis/right_front_wheel/control_torque
+    kp: 0.15
+    ki: 0.0008
+    kd: 0.0
+    integral_min: -300.0
+    integral_max: 300.0
+    output_min: -4.5
+    output_max: 4.5
+
+left_track_velocity_pid:
+  ros__parameters:
+    measurement: /chassis/climber/left_track/velocity
+    setpoint: /chassis/climber/left_track/control_velocity
+    control: /chassis/climber/left_track/control_torque
+    kp: 0.25
+    ki: 0.001
+    kd: 0.0
+    integral_min: -300.0
+    integral_max: 300.0
+    output_min: -2.5
+    output_max: 2.5
+
+right_track_velocity_pid:
+  ros__parameters:
+    measurement: /chassis/climber/right_track/velocity
+    setpoint: /chassis/climber/right_track/control_velocity
+    control: /chassis/climber/right_track/control_torque
+    kp: 0.25
+    ki: 0.001
+    kd: 0.0
+    integral_min: -300.0
+    integral_max: 300.0
+    output_min: -2.5
+    output_max: 2.5
+
+left_rear_leg_velocity_pid:
+  ros__parameters:
+    measurement: /chassis/climber/left_rear_leg/velocity
+    setpoint: /chassis/climber/left_rear_leg/control_velocity
+    control: /chassis/climber/left_rear_leg/control_torque
+    kp: 0.25
+    ki: 0.001
+    kd: 0.0
+    integral_min: -300.0
+    integral_max: 300.0
+    output_min: -3.0
+    output_max: 3.0
+
+right_rear_leg_velocity_pid:
+  ros__parameters:
+    measurement: /chassis/climber/right_rear_leg/velocity
+    setpoint: /chassis/climber/right_rear_leg/control_velocity
+    control: /chassis/climber/right_rear_leg/control_torque
+    kp: 0.25
+    ki: 0.001
+    kd: 0.0
+    integral_min: -300.0
+    integral_max: 300.0
+    output_min: -3.0
+    output_max: 3.0
+
+
+diagnosis:
+  ros__parameters:
+    motors:
+      - /chassis/left_front_steering
+      - /chassis/left_back_steering
+      - /chassis/right_back_steering
+      - /chassis/right_front_steering
+      - /chassis/left_front_wheel
+      - /chassis/left_back_wheel
+      - /chassis/right_back_wheel
+      - /chassis/right_front_wheel
+      - /chassis/climber/left_track
+      - /chassis/climber/right_track
+      - /chassis/climber/left_rear_leg
+      - /chassis/climber/right_rear_leg
+    enable_motor_check: true
+    enable_supercap_check: false
+
+value_broadcaster:
+  ros__parameters:
+    publish_divider: 10
+    forward_list:
+      - /chassis/left_front_steering/homed_angle
+      - /chassis/left_front_steering/target_angle
+      - /chassis/left_front_steering/photogate_state
+      - /chassis/left_front_steering/filtered_velocity
+      - /chassis/left_front_steering/torque
+      - /chassis/left_front_steering/control_torque
+      - /chassis/left_back_steering/homed_angle
+      - /chassis/left_back_steering/target_angle
+      - /chassis/left_back_steering/photogate_state
+      - /chassis/left_back_steering/filtered_velocity
+      - /chassis/left_back_steering/torque
+      - /chassis/left_back_steering/control_torque
+      - /chassis/right_back_steering/homed_angle
+      - /chassis/right_back_steering/target_angle
+      - /chassis/right_back_steering/photogate_state
+      - /chassis/right_back_steering/filtered_velocity
+      - /chassis/right_back_steering/torque
+      - /chassis/right_back_steering/control_torque
+      - /chassis/right_front_steering/homed_angle
+      - /chassis/right_front_steering/target_angle
+      - /chassis/right_front_steering/photogate_state
+      - /chassis/right_front_steering/filtered_velocity
+      - /chassis/right_front_steering/torque
+      - /chassis/right_front_steering/control_torque
+      - /chassis/left_front_wheel/velocity
+      - /chassis/left_front_wheel/control_velocity
+      - /chassis/left_front_wheel/torque
+      - /chassis/left_front_wheel/control_torque
+      - /chassis/left_back_wheel/velocity
+      - /chassis/left_back_wheel/control_velocity
+      - /chassis/left_back_wheel/torque
+      - /chassis/left_back_wheel/control_torque
+      - /chassis/right_back_wheel/velocity
+      - /chassis/right_back_wheel/control_velocity
+      - /chassis/right_back_wheel/torque
+      - /chassis/right_back_wheel/control_torque
+      - /chassis/right_front_wheel/velocity
+      - /chassis/right_front_wheel/control_velocity
+      - /chassis/right_front_wheel/torque
+      - /chassis/right_front_wheel/control_torque
+      - /chassis/pitch_imu
+      - /chassis/roll_imu
+      - /chassis/climber/state
+      - /chassis/climber/left_track/velocity
+      - /chassis/climber/left_track/control_velocity
+      - /chassis/climber/left_track/torque
+      - /chassis/climber/right_track/velocity
+      - /chassis/climber/right_track/control_velocity
+      - /chassis/climber/right_track/torque
+      - /chassis/climber/left_rear_leg/angle
+      - /chassis/climber/left_rear_leg/velocity
+      - /chassis/climber/left_rear_leg/control_velocity
+      - /chassis/climber/left_rear_leg/torque
+      - /chassis/climber/right_rear_leg/angle
+      - /chassis/climber/right_rear_leg/velocity
+      - /chassis/climber/right_rear_leg/control_velocity
+      - /chassis/climber/right_rear_leg/torque
+
+value_collector:
+  ros__parameters:
+    csv_path: /tmp/heavy-armor-chassis-climb-<timestamp>.csv
+    write_interval: 5
+    flush_interval: 200
+    signals:
+      - /chassis/pitch_imu
+      - /chassis/roll_imu
+      - /chassis/climber/state
+      - /chassis/climber/left_track/velocity
+      - /chassis/climber/left_track/control_velocity
+      - /chassis/climber/left_track/torque
+      - /chassis/climber/right_track/velocity
+      - /chassis/climber/right_track/control_velocity
+      - /chassis/climber/right_track/torque
+      - /chassis/climber/left_rear_leg/angle
+      - /chassis/climber/left_rear_leg/velocity
+      - /chassis/climber/left_rear_leg/control_velocity
+      - /chassis/climber/left_rear_leg/torque
+      - /chassis/climber/right_rear_leg/angle
+      - /chassis/climber/right_rear_leg/velocity
+      - /chassis/climber/right_rear_leg/control_velocity
+      - /chassis/climber/right_rear_leg/torque
+      - /chassis/left_front_wheel/velocity
+      - /chassis/right_front_wheel/velocity
+      - /chassis/left_front_steering/homed_angle
+      - /chassis/right_front_steering/homed_angle
