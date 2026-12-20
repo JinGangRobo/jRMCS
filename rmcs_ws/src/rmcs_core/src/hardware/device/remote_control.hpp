@@ -36,6 +36,7 @@ public:
             "/remote/switch/left", switch_left_output_, rmcs_msgs::Switch::UNKNOWN);
         component.register_output(
             "/remote/switch/sa", switch_sa_output_, rmcs_msgs::Switch::UNKNOWN);
+        component.register_output("/remote/et08a/valid", et08a_valid_output_, false);
         component.register_output(
             "/remote/switch/sd", switch_sd_output_, rmcs_msgs::Switch::UNKNOWN);
 
@@ -59,6 +60,7 @@ public:
     void update() {
         update_timeout_interlock();
         const auto et08a_status = et08a_ ? et08a_->status() : Et08a::Status{};
+        *et08a_valid_output_ = et08a_status.valid;
         const auto snapshot = build_snapshot(select_control_source(), et08a_status);
 
         *joystick_right_output_ = snapshot.joystick_right;
@@ -186,6 +188,7 @@ private:
     rmcs_executor::Component::OutputInterface<rmcs_msgs::Switch> switch_right_output_;
     rmcs_executor::Component::OutputInterface<rmcs_msgs::Switch> switch_left_output_;
     rmcs_executor::Component::OutputInterface<rmcs_msgs::Switch> switch_sa_output_;
+    rmcs_executor::Component::OutputInterface<bool> et08a_valid_output_;
     rmcs_executor::Component::OutputInterface<rmcs_msgs::Switch> switch_sd_output_;
 
     rmcs_executor::Component::OutputInterface<double> rotary_knob_output_;

@@ -108,29 +108,37 @@ class Et08a {
   };
 
   void store_frame(Clock::time_point now) {
-    const auto flags = std::to_integer<unsigned int>(frame_[kFrameSize - 2]);
-    if (frame_.front() != kHeader || frame_.back() != std::byte{0x00} ||
-        (flags & 0xf0) != 0) {
-      return;
-    }
+      const auto flags = std::to_integer<unsigned int>(frame_[kFrameSize - 2]);
+      if (frame_.front() != kHeader || frame_.back() != std::byte{0x00} || (flags & 0xf0) != 0) {
+          return;
+      }
 
-    Status status;
-    constexpr unsigned int kFrameLostOrFailsafe = 0x0c;
-    if ((flags & kFrameLostOrFailsafe) == 0) {
+      constexpr unsigned int kFrameLost = 0x04;
+      constexpr unsigned int kFailsafe = 0x08;
+      if ((flags & kFailsafe) != 0) {
+          const std::scoped_lock lock(status_mutex_);
+          status_ = {};
+          last_frame_at_ = now;
+          return;
+      }
+      if ((flags & kFrameLost) != 0) {
+          // Ignore isolated frame-lost flags without refreshing timestamp;
+          // sustained loss still trips kFreshTimeout (100 ms) and disables output.
+          return;
+      }
+
+      Status status;
       status.joystick_right = {stick_axis(0), stick_axis(1)};
       status.joystick_left = {stick_axis(2), stick_axis(3)};
       status.switch_right = to_switch(channel_value(4));
       status.switch_left = to_switch(channel_value(5));
-      status.switch_sa =
-          to_switch(channel_value(6), rmcs_msgs::Switch::UNKNOWN);
-      status.switch_sd =
-          to_switch(channel_value(7), rmcs_msgs::Switch::UNKNOWN);
+      status.switch_sa = to_switch(channel_value(6), rmcs_msgs::Switch::UNKNOWN);
+      status.switch_sd = to_switch(channel_value(7), rmcs_msgs::Switch::UNKNOWN);
       status.valid = true;
-    }
 
-    const std::scoped_lock lock(status_mutex_);
-    status_ = status;
-    last_frame_at_ = now;
+      const std::scoped_lock lock(status_mutex_);
+      status_ = status;
+      last_frame_at_ = now;
   }
 
   double channel_value(std::size_t control) const {
