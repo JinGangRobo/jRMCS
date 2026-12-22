@@ -164,11 +164,12 @@ public:
             (static_cast<uint16_t>(feedback.vel_low_torque_high & 0x0F) << 8)
             | feedback.torque_low);
 
-        // Velocity unit: rad/s
-        velocity_ = (static_cast<double>(velocity_raw) - 2048.0) / 4096.0 * 60.0;
+        velocity_ = (static_cast<double>(velocity_raw) - 2048.0) / 4096.0
+                  * static_cast<double>(kVelocityMax - kVelocityMin);
 
-        // Torque unit: N*m
-        torque_ = (static_cast<double>(torque_raw) - 2048.0) / 4096.0 * 20.0;
+    
+        torque_ = (static_cast<double>(torque_raw) - 2048.0) / 4096.0
+                * static_cast<double>(kTorqueMax - kTorqueMin);
 
         if (alive_watchdog_.tick()) {
             *alive_output_ = false;
