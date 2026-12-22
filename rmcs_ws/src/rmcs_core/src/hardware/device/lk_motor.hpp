@@ -48,13 +48,16 @@ public:
 
     LkMotor(
         rmcs_executor::Component& status_component, rmcs_executor::Component& command_component,
-        const std::string& name_prefix) {
+        const std::string& name_prefix)
+        : name_prefix_(name_prefix) {
         status_component.register_output(name_prefix + "/angle", angle_output_, 0.0);
         status_component.register_output(name_prefix + "/raw_angle", raw_angle_output_, 0);
         status_component.register_output(name_prefix + "/velocity", velocity_output_, 0.0);
         status_component.register_output(name_prefix + "/torque", torque_output_, 0.0);
         status_component.register_output(name_prefix + "/temperature", temperature_output_, 0.0);
         status_component.register_output(name_prefix + "/max_torque", max_torque_output_, 0.0);
+        status_component.register_output(name_prefix + "/error_state", error_state_output_, 0);
+        status_component.register_output(name_prefix + "/error", error_output_, false);
 
         command_component.register_input( //
             name_prefix + "/control_torque", control_torque_, false);
@@ -88,7 +91,7 @@ public:
 
             // Note: max_torque_ should represent the ACTUAL maximum torque of the motor.
             // This value must be taken directly from the manufacturer's documentation.
-            // It is not used in calculations and serves as a reference only.
+            // It is used to clamp the torque command and avoid triggering the motor's protection.
             // Avoid calculating it by simply multiplying the maximum current by the torque
             // constant, as this approach leads to inaccurate and unreliable results.
             max_torque_ = 7.0;
@@ -144,6 +147,15 @@ public:
         torque_to_command_current_coefficient_ = 1 / status_current_to_torque_coefficient_;
 
         *max_torque_output_ = max_torque();
+        *error_state_output_ = 0;
+        *error_output_ = false;
+
+        error_state_.store(0, std::memory_order::relaxed);
+        recovery_state_ = RecoveryState::kIdle;
+        recovery_counter_ = 0;
+        // Query status 1 on the first command so a motor that is already in an error state at
+        // startup is detected immediately.
+        status_request_counter_ = kStatusRequestDivider - 1;
     }
 
     void store_status(std::span<const std::byte> can_data) {
@@ -155,6 +167,20 @@ public:
             uint8_t command;
             uint8_t placeholder[7];
         } feedback alignas(CanPacket8) = std::bit_cast<decltype(feedback)>(can_packet);
+
+        // Status 1 and clear-error responses carry the error flags in the last byte.
+        // They must not be stored as regular 0x9C-style feedback, otherwise the encoder field
+        // would be parsed from voltage/error-state bytes.
+        if (feedback.command == kCommandReadStatus1 || feedback.command == kCommandClearError) {
+            const struct [[gnu::packed]] {
+                uint8_t command;
+                int8_t temperature;
+                uint8_t placeholder[5];
+                uint8_t error_state;
+            } status1 alignas(CanPacket8) = std::bit_cast<decltype(status1)>(can_packet);
+            error_state_.store(status1.error_state, std::memory_order::relaxed);
+            return;
+        }
 
         // Exclude non-motor status messages
         if ((feedback.command & 0xF0) != 0x80)
@@ -211,6 +237,10 @@ public:
         *velocity_output_ = velocity();
         *torque_output_ = torque();
         *temperature_output_ = temperature();
+
+        const auto error_state = error_state_.load(std::memory_order::relaxed);
+        *error_state_output_ = error_state;
+        *error_output_ = error_state != 0;
     }
 
     int64_t calibrate_zero_point() {
@@ -226,6 +256,9 @@ public:
     double torque() const { return torque_; }
     double max_torque() const { return max_torque_; }
     double temperature() const { return temperature_; }
+
+    uint8_t error_state() const { return error_state_.load(std::memory_order::relaxed); }
+    bool is_error() const { return error_state() != 0; }
 
     /// @brief Switch the motor from the startup state (default state after power-on) to the
     /// shutdown state, clearing the motor's rotation count and previously received control
@@ -273,6 +306,28 @@ public:
             uint8_t placeholder[7]{};
         } request alignas(CanPacket8){};
         return std::bit_cast<CanPacket8>(request);
+    }
+
+    /// @brief Reads the motor temperature, voltage, and error state.
+    /// @note The response uses the same command byte (0x9A) and carries the error flags in byte 7.
+    constexpr static CanPacket8 generate_status1_request() {
+        const struct [[gnu::packed]] {
+            uint8_t id = kCommandReadStatus1;
+            uint8_t placeholder[7]{};
+        } request alignas(CanPacket8){};
+        return std::bit_cast<CanPacket8>(request);
+    }
+
+    /// @brief Clears the motor's current error state and returns its temperature, voltage, and
+    /// remaining error flags.
+    /// @note The error cannot be cleared while the underlying protection condition still exists
+    /// (for example undervoltage or over-temperature).
+    constexpr static CanPacket8 generate_clear_error_command() {
+        const struct [[gnu::packed]] {
+            uint8_t id = kCommandClearError;
+            uint8_t placeholder[7]{};
+        } command alignas(CanPacket8){};
+        return std::bit_cast<CanPacket8>(command);
     }
 
     /// @brief The host sends this command to control the motor's torque current output.
@@ -423,6 +478,62 @@ public:
                 control_torque_.bind_directly(kNan);
         }
 
+        const auto error_state = error_state_.load(std::memory_order::relaxed);
+        if (error_state != 0 && recovery_state_ != RecoveryState::kClearing) {
+            recovery_state_ = RecoveryState::kClearing;
+            recovery_counter_ = 0;
+            RCLCPP_WARN(
+                rclcpp::get_logger("HW_Diag"),
+                "LK motor %s entered error state 0x%02X, trying to clear it", name_prefix_.c_str(),
+                static_cast<unsigned>(error_state));
+        }
+
+        switch (recovery_state_) {
+        case RecoveryState::kClearing:
+            if (error_state == 0) {
+                recovery_state_ = RecoveryState::kStarting;
+                recovery_counter_ = 0;
+                RCLCPP_INFO(
+                    rclcpp::get_logger("HW_Diag"), "LK motor %s error cleared, restarting",
+                    name_prefix_.c_str());
+                return generate_startup_command();
+            }
+
+            ++recovery_counter_;
+            if (recovery_counter_ % kErrorLogDivider == 0)
+                RCLCPP_WARN(
+                    rclcpp::get_logger("HW_Diag"), "LK motor %s is still in error state 0x%02X",
+                    name_prefix_.c_str(), static_cast<unsigned>(error_state));
+
+            // Send a short burst of clear commands, then keep polling/retrying at a lower rate.
+            if (recovery_counter_ <= kClearBurstCycles
+                || recovery_counter_ % kClearRetryDivider == 0)
+                return generate_clear_error_command();
+            return generate_status1_request();
+
+        case RecoveryState::kStarting:
+            if (++recovery_counter_ < kStartBurstCycles)
+                return generate_startup_command();
+
+            recovery_state_ = RecoveryState::kIdle;
+            recovery_counter_ = 0;
+            status_request_counter_ = 0;
+            RCLCPP_INFO(
+                rclcpp::get_logger("HW_Diag"), "LK motor %s recovered from error state",
+                name_prefix_.c_str());
+            break;
+
+        case RecoveryState::kIdle: break;
+
+        default: std::unreachable();
+        }
+
+        // Periodically read status 1 so the error flags are observable while the motor is running.
+        if (++status_request_counter_ >= kStatusRequestDivider) {
+            status_request_counter_ = 0;
+            return generate_status1_request();
+        }
+
         if (!std::isnan(control_angle_shift()))
             return generate_angle_shift_command(control_angle_shift(), control_velocity());
         if (!std::isnan(control_angle()))
@@ -462,6 +573,12 @@ public:
 
 private:
     int16_t to_command_current(double torque) const {
+        // Do not rely on the protocol's full-scale current range: clamp the requested torque to
+        // the motor's rated maximum first, otherwise an excessive command can trigger the motor's
+        // over-current / stall protection.
+        const auto torque_limit = std::max(max_torque_, 0.0);
+        torque = std::clamp(torque, -torque_limit, torque_limit);
+
         double current = torque_to_command_current_coefficient_ * torque;
         current = std::round(std::clamp<double>(current, -kRawCurrentMax, kRawCurrentMax));
         return static_cast<int16_t>(current);
@@ -510,8 +627,21 @@ private:
         return static_cast<int32_t>(angle);
     }
 
+    enum class RecoveryState : uint8_t { kIdle, kClearing, kStarting };
+
     // Limits
     static constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
+
+    static constexpr uint8_t kCommandReadStatus1 = 0x9A;
+    static constexpr uint8_t kCommandClearError = 0x9B;
+
+    // Generate commands at 1 kHz: query status 1 every 100 ms, send a clear-error burst for 50 ms,
+    // then retry at 10 Hz while waiting for the protection condition to disappear.
+    static constexpr uint32_t kStatusRequestDivider = 100;
+    static constexpr uint32_t kClearBurstCycles = 50;
+    static constexpr uint32_t kClearRetryDivider = 100;
+    static constexpr uint32_t kStartBurstCycles = 50;
+    static constexpr uint32_t kErrorLogDivider = 5000;
 
     // LK protocol maps the raw current field range [-2048, 2048] to [-33A, 33A].
     static constexpr int kRawCurrentMax = 2048;
@@ -536,7 +666,13 @@ private:
     double torque_to_command_current_coefficient_;
 
     // Status
+    std::string name_prefix_;
     std::atomic<CanPacket8> can_packet_;
+    std::atomic<uint8_t> error_state_{0};
+
+    RecoveryState recovery_state_ = RecoveryState::kIdle;
+    uint32_t recovery_counter_ = 0;
+    uint32_t status_request_counter_ = 0;
 
     int64_t multi_turn_encoder_count_ = 0;
     int last_raw_angle_ = 0;
@@ -544,7 +680,7 @@ private:
     double angle_;
     double torque_;
     double velocity_;
-    double max_torque_;
+    double max_torque_ = 0.0;
     double temperature_;
 
     rmcs_executor::Component::OutputInterface<double> angle_output_;
@@ -553,6 +689,8 @@ private:
     rmcs_executor::Component::OutputInterface<double> torque_output_;
     rmcs_executor::Component::OutputInterface<double> temperature_output_;
     rmcs_executor::Component::OutputInterface<double> max_torque_output_;
+    rmcs_executor::Component::OutputInterface<uint8_t> error_state_output_;
+    rmcs_executor::Component::OutputInterface<bool> error_output_;
 
     rmcs_executor::Component::InputInterface<double> control_torque_;
     rmcs_executor::Component::InputInterface<double> control_velocity_;
